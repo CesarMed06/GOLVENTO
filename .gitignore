@@ -1,0 +1,49 @@
+# Godot / engine
+.import/
+export.cfg
+export_presets.cfg
+*.import
+*.translation
+*.remap
+
+# Builds
+build/
+builds/
+*.apk
+*.aab
+*.ipa
+*.exe
+*.pck
+*.zip
+
+# User / IDE
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.user
+
+# Secrets / keys
+.env
+.env.*
+*.keystore
+*.jks
+*.p12
+signing/
+
+# Saves / local data
+*.save
+user://
+
+# AI tooling and private notes (never commit)
+.freebuff/
+.cloud-attachments/
+GOLVENTO_BRAIN.md
+*.brain.md
+ai_notes/
+notes_private/
+
+# Logs
+*.log
+logs/

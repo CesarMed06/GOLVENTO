@@ -34,7 +34,7 @@
 
 ## Testing
 
-- GdUnit4 for unit/integration tests.
+- Headless GDScript suite for unit/integration tests (GdUnit4 optional later).
 - Acceptance: thousands of simulated seasons with sane results, no crashes, coherent stats.
 - Match engine tested without rendering.
 

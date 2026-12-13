@@ -1,0 +1,177 @@
+extends SceneTree
+
+const TEST_SAVE_PATH := "user://golvento_test_save.json"
+
+var failures := 0
+var checks := 0
+
+func _init() -> void:
+	_test_world_generation()
+	_test_calendar()
+	_test_match_simulation()
+	_test_full_season()
+	_test_save_load()
+	_test_determinism()
+	if failures == 0:
+		print("\nALL TESTS PASSED (%d checks)" % checks)
+		quit(0)
+	else:
+		print("\nTESTS FAILED (%d failures out of %d checks)" % [failures, checks])
+		quit(1)
+
+func _check(condition: bool, message: String) -> void:
+	checks += 1
+	if condition:
+		print("ok   " + message)
+	else:
+		failures += 1
+		print("FAIL " + message)
+
+func _test_world_generation() -> void:
+	print("\n[world generation]")
+	var state := GameState.create_new(1001)
+	_check(state.leagues.size() == 2, "two divisions exist")
+	var total_players := 0
+	var players_valid := true
+	var names_valid := true
+	for league in state.leagues:
+		_check(league.clubs.size() == 12, "division %d has 12 clubs" % league.division)
+		for club in league.clubs:
+			total_players += club.players.size()
+			if club.name == "":
+				names_valid = false
+			for player in club.players:
+				if player.name == "" or player.age < 17 or player.age > 35 or player.overall < 40 or player.overall > 95:
+					players_valid = false
+	_check(total_players == 504, "world has 504 players")
+	_check(names_valid, "every club has a name")
+	_check(players_valid, "every player has valid name, age and overall")
+	_check(state.get_player_club() != null, "player club exists")
+	_check(state.get_player_league().division == 2, "player starts in division two")
+
+func _test_calendar() -> void:
+	print("\n[calendar]")
+	var state := GameState.create_new(1002)
+	for league in state.leagues:
+		_check(league.calendar.size() == 22, "division %d plays 22 matchdays" % league.division)
+		var pair_counts := {}
+		var valid_rounds := true
+		for round_fixtures in league.calendar:
+			if round_fixtures.size() != 6:
+				valid_rounds = false
+			var seen: Array[int] = []
+			for fixture in round_fixtures:
+				var home := int(fixture["home"])
+				var away := int(fixture["away"])
+				if home == away or home in seen or away in seen:
+					valid_rounds = false
+				seen.append(home)
+				seen.append(away)
+				var key := "%d-%d" % [home, away]
+				pair_counts[key] = int(pair_counts.get(key, 0)) + 1
+		_check(valid_rounds, "division %d rounds are valid" % league.division)
+		var every_pair_twice := true
+		for club in league.clubs:
+			for other in league.clubs:
+				if club.id == other.id:
+					continue
+				var home_key := "%d-%d" % [club.id, other.id]
+				var away_key := "%d-%d" % [other.id, club.id]
+				if int(pair_counts.get(home_key, 0)) != 1 or int(pair_counts.get(away_key, 0)) != 1:
+					every_pair_twice = false
+		_check(every_pair_twice, "division %d plays every opponent home and away" % league.division)
+
+func _test_match_simulation() -> void:
+	print("\n[match simulation]")
+	var league := GameState.create_new(1003).leagues[0]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 55
+	var home := league.clubs[0]
+	var away := league.clubs[1]
+	var goals := 0
+	var max_goals := 0
+	var events_ok := true
+	for _match in range(500):
+		var result := MatchSimulator.simulate(home, away, rng)
+		goals += result.home_goals + result.away_goals
+		max_goals = max(max_goals, result.home_goals + result.away_goals)
+		if result.events.size() != result.home_goals + result.away_goals:
+			events_ok = false
+		var previous_minute := 0
+		for event in result.events:
+			var minute := int(event["minute"])
+			if minute < 1 or minute > 90 or minute < previous_minute:
+				events_ok = false
+			previous_minute = minute
+	var average := float(goals) / 500.0
+	_check(average > 1.6 and average < 3.6, "average goals per match are plausible (%.2f)" % average)
+	_check(max_goals <= 10, "no absurd scorelines")
+	_check(events_ok, "goal events match the score and minutes are valid")
+
+func _test_full_season() -> void:
+	print("\n[full season]")
+	var state := GameState.create_new(1004)
+	var guard := 0
+	while not state.is_season_finished() and guard < 30:
+		state.play_next_matchday()
+		guard += 1
+	_check(state.is_season_finished(), "season reaches the end")
+	for league in state.leagues:
+		_check(league.matchday == 22, "division %d completes 22 matchdays" % league.division)
+		var total_played := 0
+		var totals_ok := true
+		for club in league.clubs:
+			var row: Dictionary = league.standings[club.id]
+			total_played += int(row["played"])
+			if int(row["played"]) != 22:
+				totals_ok = false
+			if int(row["points"]) != int(row["won"]) * 3 + int(row["drawn"]):
+				totals_ok = false
+		_check(totals_ok, "division %d standings are consistent" % league.division)
+		_check(total_played == 264, "division %d plays 132 matches" % league.division)
+		var champion := league.champion()
+		_check(champion != null, "division %d has a champion" % league.division)
+		var table := league.standings_table()
+		_check(int(table[0]["points"]) >= int(table[1]["points"]), "champion leads the table")
+
+func _test_save_load() -> void:
+	print("\n[save and load]")
+	var state := GameState.create_new(1005)
+	state.play_next_matchday()
+	state.play_next_matchday()
+	state.play_next_matchday()
+	var saved := SaveManager.save_state(state, TEST_SAVE_PATH)
+	_check(saved, "save file is written")
+	var loaded := SaveManager.load_state(TEST_SAVE_PATH)
+	_check(loaded != null, "save file loads")
+	if loaded != null:
+		_check(loaded.seed == state.seed and loaded.season == state.season, "header data survives the roundtrip")
+		_check(loaded.get_player_league().matchday == 3, "matchday survives the roundtrip")
+		var original_points := 0
+		var loaded_points := 0
+		for club in state.get_player_league().clubs:
+			original_points += int(state.get_player_league().standings[club.id]["points"])
+			loaded_points += int(loaded.get_player_league().standings[club.id]["points"])
+		_check(original_points == loaded_points, "standings survive the roundtrip")
+		loaded.play_next_matchday()
+		_check(loaded.get_player_league().matchday == 4, "loaded state can continue")
+	if FileAccess.file_exists(TEST_SAVE_PATH):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_SAVE_PATH))
+
+func _test_determinism() -> void:
+	print("\n[determinism]")
+	var first := GameState.create_new(1006)
+	var second := GameState.create_new(1006)
+	for _matchday in range(10):
+		first.play_next_matchday()
+		second.play_next_matchday()
+	var same := true
+	for index in range(first.leagues.size()):
+		var table_a := first.leagues[index].standings_table()
+		var table_b := second.leagues[index].standings_table()
+		for row_index in range(table_a.size()):
+			if int(table_a[row_index]["points"]) != int(table_b[row_index]["points"]):
+				same = false
+			if str(table_a[row_index]["club_name"]) != str(table_b[row_index]["club_name"]):
+				same = false
+	_check(same, "same seed produces the same table")

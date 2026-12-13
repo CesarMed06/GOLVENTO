@@ -7,14 +7,15 @@ Offline-first. Android first.
 
 ## Status
 
-Early development. Architecture and design phase (Block 0).
+Playable prototype (Block 1). One fictitious country, two divisions of 12 clubs,
+504 players, calendar, standings, match simulation and local saves.
 
 ## Tech stack
 
 - Engine: Godot 4 (GDScript)
 - Platform: Android (APK/AAB)
 - Data: JSON football packs, validated on import
-- Testing: GdUnit4
+- Testing: headless GDScript suite (GdUnit4 may come later)
 
 ## Project structure
 
@@ -27,7 +28,15 @@ docs/          # design, architecture, roadmap, test plan
 
 ## Running
 
-Open the project in Godot 4. Export presets for Android will be added in a later block.
+Open the project in Godot 4 and press F5. The first launch creates a new career.
+Jugar partido plays the next matchday, Simular temporada completes the season, and
+Guardar / Cargar use a local save file. Export presets for Android come in a later block.
+
+## Tests
+
+```
+godot --headless --path . -s tests/run_tests.gd
+```
 
 ## License
 

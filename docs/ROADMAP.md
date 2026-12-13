@@ -3,17 +3,16 @@
 Development proceeds in blocks. Each block ends with tests and a commit. Do not start
 the next block until the current one passes its acceptance criteria.
 
-## Block 0 - Architecture (current)
+## Block 0 - Architecture (done)
 Deliverables: project skeleton, GAME_DESIGN.md, ARCHITECTURE.md, ROADMAP.md,
 TEST_PLAN.md, README.md, .gitignore, git init.
 Acceptance: docs reviewed and consistent; repo builds (empty project opens in Godot).
 
-## Block 1 - Playable prototype
-1 country, 2 divisions of 12 clubs, ~500 players, calendar, standings, simulated matches,
-save/load.
-Acceptance: a full season plays end to end without crashes; results are plausible.
+## Block 1 - Playable prototype (done)
+1 country, 2 divisions of 12 clubs, 504 players, calendar, standings, simulated matches,
+save/load. Headless suite: 35 checks, including a full season.
 
-## Block 2 - Match engine
+## Block 2 - Match engine (next)
 Attributes, positions, tactics, passing, shooting, defending, goals, stats, xG.
 Acceptance: thousands of simulated matches; tactics affect outcomes; stats coherent.
 

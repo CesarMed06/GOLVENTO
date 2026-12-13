@@ -1,0 +1,108 @@
+class_name GameState
+extends RefCounted
+
+const SAVE_VERSION := 1
+
+var seed: int = 0
+var season: int = 1
+var player_club_id: int = 0
+var leagues: Array[League] = []
+var last_results: Array = []
+
+static func create_new(seed_value: int) -> GameState:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	var world := WorldGenerator.build(rng)
+	var state := GameState.new()
+	state.seed = seed_value
+	state.season = 1
+	state.leagues = world["leagues"]
+	state.player_club_id = int(world["player_club_id"])
+	return state
+
+func get_player_league() -> League:
+	for league in leagues:
+		for club in league.clubs:
+			if club.id == player_club_id:
+				return league
+	return null
+
+func get_player_club() -> ClubData:
+	var league := get_player_league()
+	if league == null:
+		return null
+	return league.get_club(player_club_id)
+
+func get_next_player_fixture() -> Dictionary:
+	var league := get_player_league()
+	if league == null or league.is_finished():
+		return {}
+	for fixture in league.calendar[league.matchday]:
+		if int(fixture["home"]) == player_club_id or int(fixture["away"]) == player_club_id:
+			return fixture
+	return {}
+
+func play_next_matchday() -> Array:
+	var results: Array = []
+	var rng := _matchday_rng()
+	for league in leagues:
+		results.append_array(league.simulate_matchday(rng))
+	last_results = results
+	return results
+
+func simulate_rest_of_season() -> void:
+	while not is_season_finished():
+		play_next_matchday()
+
+func is_season_finished() -> bool:
+	for league in leagues:
+		if not league.is_finished():
+			return false
+	return true
+
+func get_champion(division: int) -> ClubData:
+	for league in leagues:
+		if league.division == division:
+			return league.champion()
+	return null
+
+func reset_season() -> void:
+	season += 1
+	var rng := RandomNumberGenerator.new()
+	rng.seed = ("%d:%d" % [seed, season]).hash()
+	for league in leagues:
+		league.begin_new_season(rng)
+	last_results = []
+
+func to_dict() -> Dictionary:
+	var league_data: Array = []
+	for league in leagues:
+		league_data.append(league.to_dict())
+	return {
+		"version": SAVE_VERSION,
+		"seed": seed,
+		"season": season,
+		"player_club_id": player_club_id,
+		"leagues": league_data,
+		"last_results": last_results,
+	}
+
+static func from_dict(data: Dictionary) -> GameState:
+	var state := GameState.new()
+	state.seed = int(data["seed"])
+	state.season = int(data["season"])
+	state.player_club_id = int(data["player_club_id"])
+	state.leagues.clear()
+	for league_entry in data["leagues"]:
+		state.leagues.append(League.from_dict(league_entry))
+	state.last_results = data.get("last_results", [])
+	return state
+
+func _matchday_rng() -> RandomNumberGenerator:
+	var league := get_player_league()
+	var index := 0
+	if league != null:
+		index = league.matchday
+	var rng := RandomNumberGenerator.new()
+	rng.seed = ("%d:%d:%d" % [seed, season, index]).hash()
+	return rng

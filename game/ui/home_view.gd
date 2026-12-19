@@ -7,12 +7,26 @@ signal fullscreen_requested
 
 const SAVE_PATH := "user://golvento_save.json"
 const TAB_NAMES := ["CLASIFICACION", "PLANTILLA", "RESULTADOS"]
-const POSITION_ORDER := {"GK": 0, "DF": 1, "MF": 2, "FW": 3}
+const SORT_OPTIONS := [["position", "POS"], ["age", "EDAD"], ["overall", "MEDIA"], ["name", "NOMBRE"]]
 const POSITION_COLORS := {"GK": Color("e8c547"), "DF": Color("7fb5e6"), "MF": Color("7fc98f"), "FW": Color("e58a7a")}
+const ROLE_ORDER := {"POR": 0, "LD": 1, "DFC": 2, "LI": 3, "MCD": 4, "MC": 5, "MCO": 6, "MD": 7, "MI": 8, "DC": 9, "ED": 10, "EI": 11}
+const STANDING_COLUMNS := [["PTS", 36.0], ["PJ", 28.0], ["PG", 28.0], ["PE", 28.0], ["PP", 28.0], ["GF", 28.0], ["GC", 28.0], ["DG", 40.0]]
+const ZONE_STYLE := {
+	"champion": ["CAMPEON", Color("e3c063")],
+	"promotion": ["ASCENSO", Color("6fbf73")],
+	"playoff": ["PROMOCION", Color("5b9bd5")],
+	"europa": ["EUROPA", Color("5b9bd5")],
+	"relegation": ["DESCENSO", Color("d96b62")],
+}
+const ZONE_LEGENDS := {1: ["champion", "europa", "relegation"], 2: ["promotion", "playoff", "relegation"]}
+const FORM_COLORS := {"V": Color("6fbf73"), "E": Color("e0b45a"), "D": Color("d96b62")}
+const AWAY_BAR_COLOR := Color("6f9fd1")
 
 var state: GameState
 var active_tab := 0
 var status_message := ""
+var squad_sort_key := "position"
+var squad_sort_ascending := true
 
 var club_crest: TextureRect
 var club_name_label: Label
@@ -22,6 +36,7 @@ var next_card_box: VBoxContainer
 var content_box: VBoxContainer
 var tab_buttons: Array[Button] = []
 var status_label: Label
+var _overlay: Control
 
 func _init(initial_state: GameState, message: String = "") -> void:
 	state = initial_state
@@ -80,16 +95,20 @@ func _build() -> void:
 	status_label = UiKit.label("", 15, UiKit.MUTED)
 	page.add_child(status_label)
 
+	_overlay = Control.new()
+	_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_overlay.z_index = 20
+	_overlay.visible = false
+	add_child(_overlay)
+
 func _build_header() -> Control:
 	var header := HBoxContainer.new()
 	header.add_theme_constant_override("separation", 10)
 	header.add_child(UiKit.emblem_rect(48))
-	var titles := VBoxContainer.new()
-	titles.add_theme_constant_override("separation", 0)
-	titles.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	titles.add_child(UiKit.label("GOLVENTO", 34, UiKit.GOLD, true))
-	titles.add_child(UiKit.label("Football without limits", 15, UiKit.MUTED))
-	header.add_child(titles)
+	var title := UiKit.label("GOLVENTO", 36, UiKit.GOLD, true)
+	title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	header.add_child(title)
 	header.add_child(UiKit.spacer(true, false))
 	var screen_button := UiKit.make_button("PANTALLA", "green", 9)
 	screen_button.custom_minimum_size = Vector2(104.0, 34.0)
@@ -281,59 +300,7 @@ func _populate_content() -> void:
 func _populate_standings() -> void:
 	var league := state.get_player_league()
 	var table := league.standings_table()
-	var header := HBoxContainer.new()
-	header.add_theme_constant_override("separation", 10)
-	header.add_child(_cell("POS", 40.0, HORIZONTAL_ALIGNMENT_CENTER, 10, UiKit.MUTED, true))
-	header.add_child(_cell("CLUB", 400.0, HORIZONTAL_ALIGNMENT_LEFT, 10, UiKit.MUTED, true))
-	header.add_child(_cell("PJ", 48.0, HORIZONTAL_ALIGNMENT_CENTER, 10, UiKit.MUTED, true))
-	header.add_child(_cell("DG", 64.0, HORIZONTAL_ALIGNMENT_CENTER, 10, UiKit.MUTED, true))
-	header.add_child(_cell("PTS", 54.0, HORIZONTAL_ALIGNMENT_CENTER, 10, UiKit.MUTED, true))
-	content_box.add_child(header)
-	for index in range(table.size()):
-		var row: Dictionary = table[index]
-		var highlight := int(row["club_id"]) == state.player_club_id
-		var row_color := UiKit.GOLD if highlight else UiKit.TEXT
-		var number_color := UiKit.GOLD if highlight else UiKit.SOFT
-		var position_color := UiKit.SOFT
-		if highlight or index == 0:
-			position_color = UiKit.GOLD
-		elif index >= table.size() - 2:
-			position_color = UiKit.DIM
-		var line := HBoxContainer.new()
-		line.add_theme_constant_override("separation", 10)
-		line.add_child(_cell(str(index + 1), 40.0, HORIZONTAL_ALIGNMENT_CENTER, 14, position_color, true))
-		line.add_child(_cell(str(row["club_name"]), 400.0, HORIZONTAL_ALIGNMENT_LEFT, 18, row_color))
-		line.add_child(_cell(str(int(row["played"])), 48.0, HORIZONTAL_ALIGNMENT_CENTER, 15, number_color, true))
-		var difference := int(row["goal_difference"])
-		var difference_text := ("+%d" % difference) if difference > 0 else str(difference)
-		line.add_child(_cell(difference_text, 64.0, HORIZONTAL_ALIGNMENT_CENTER, 15, number_color, true))
-		line.add_child(_cell(str(int(row["points"])), 54.0, HORIZONTAL_ALIGNMENT_CENTER, 15, UiKit.GOLD if highlight else UiKit.TEXT, true))
-		content_box.add_child(line)
-
-func _populate_squad() -> void:
-	var club := state.get_player_club()
-	var squad: Array[PlayerData] = []
-	for player in club.players:
-		squad.append(player)
-	squad.sort_custom(_compare_squad)
-	var eleven_ids := {}
-	for player in club.starting_eleven():
-		eleven_ids[player.id] = true
-	var total_age := 0
-	for player in squad:
-		total_age += player.age
-	var average_age := float(total_age) / maxf(1.0, float(squad.size()))
-	content_box.add_child(UiKit.label("%d jugadores · Media %d · Edad media %d años" % [squad.size(), int(round(club.overall_rating())), int(round(average_age))], 17, UiKit.TEXT))
-	content_box.add_child(UiKit.label("Los once titulares se muestran en color claro.", 14, UiKit.MUTED))
-	var header := HBoxContainer.new()
-	header.add_theme_constant_override("separation", 10)
-	header.add_child(_cell("POS", 46.0, HORIZONTAL_ALIGNMENT_LEFT, 10, UiKit.MUTED, true))
-	header.add_child(_cell("JUGADOR", 300.0, HORIZONTAL_ALIGNMENT_LEFT, 10, UiKit.MUTED, true))
-	header.add_child(_cell("EDAD", 56.0, HORIZONTAL_ALIGNMENT_CENTER, 10, UiKit.MUTED, true))
-	header.add_child(_cell("MED", 56.0, HORIZONTAL_ALIGNMENT_CENTER, 10, UiKit.MUTED, true))
-	header.add_child(_cell("ATA", 56.0, HORIZONTAL_ALIGNMENT_CENTER, 10, UiKit.MUTED, true))
-	header.add_child(_cell("DEF", 56.0, HORIZONTAL_ALIGNMENT_CENTER, 10, UiKit.MUTED, true))
-	content_box.add_child(header)
+	content_box.add_child(_standings_header())
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -342,20 +309,227 @@ func _populate_squad() -> void:
 	list.add_theme_constant_override("separation", 2)
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(list)
+	for index in range(table.size()):
+		var row: Dictionary = table[index]
+		list.add_child(_standings_row(index + 1, row, league.zone_for_rank(index + 1)))
+	content_box.add_child(_build_legend(league.division))
+
+func _standings_header() -> Control:
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 4)
+	header.add_child(_cell("POS", 30.0, HORIZONTAL_ALIGNMENT_CENTER, 10, UiKit.MUTED, true))
+	header.add_child(_cell("", 22.0, HORIZONTAL_ALIGNMENT_CENTER, 10, UiKit.MUTED, true))
+	var team_cell := _cell("EQUIPO", 0.0, HORIZONTAL_ALIGNMENT_LEFT, 10, UiKit.MUTED, true)
+	team_cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(team_cell)
+	for column in STANDING_COLUMNS:
+		var column_data: Array = column
+		header.add_child(_cell(str(column_data[0]), float(column_data[1]), HORIZONTAL_ALIGNMENT_CENTER, 10, UiKit.MUTED, true))
+	return header
+
+func _standings_row(rank: int, row: Dictionary, zone: String) -> Control:
+	var highlight := int(row["club_id"]) == state.player_club_id
+	var panel := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.89, 0.75, 0.39, 0.09) if highlight else Color(0.0, 0.0, 0.0, 0.0)
+	style.content_margin_left = 2.0
+	style.content_margin_right = 2.0
+	style.content_margin_top = 2.0
+	style.content_margin_bottom = 2.0
+	panel.add_theme_stylebox_override("panel", style)
+	var line := HBoxContainer.new()
+	line.add_theme_constant_override("separation", 4)
+	panel.add_child(line)
+	line.add_child(_position_badge(rank, zone, highlight))
+	line.add_child(UiKit.crest(int(row["club_id"]), 22))
+	var name_box := VBoxContainer.new()
+	name_box.add_theme_constant_override("separation", 1)
+	name_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var club_label := UiKit.label(str(row["club_name"]), 17, UiKit.GOLD if highlight else UiKit.TEXT)
+	club_label.clip_text = true
+	name_box.add_child(club_label)
+	var form: Array = row.get("form", [])
+	name_box.add_child(_form_row(form))
+	line.add_child(name_box)
+	var number_color := UiKit.GOLD if highlight else UiKit.SOFT
+	var points_color := UiKit.GOLD if highlight else UiKit.TEXT
+	var difference := int(row["goal_difference"])
+	var values: Array = [
+		[str(int(row["points"])), points_color, 14],
+		[str(int(row["played"])), number_color, 13],
+		[str(int(row["won"])), number_color, 13],
+		[str(int(row["drawn"])), number_color, 13],
+		[str(int(row["lost"])), number_color, 13],
+		[str(int(row["gf"])), number_color, 13],
+		[str(int(row["ga"])), number_color, 13],
+		[("+%d" % difference) if difference > 0 else str(difference), number_color, 13],
+	]
+	for index in range(STANDING_COLUMNS.size()):
+		var column: Array = STANDING_COLUMNS[index]
+		var value: Array = values[index]
+		line.add_child(_cell(str(value[0]), float(column[1]), HORIZONTAL_ALIGNMENT_CENTER, int(value[2]), value[1] as Color, true))
+	return panel
+
+func _position_badge(rank: int, zone: String, highlight: bool) -> Control:
+	var badge := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	var zoned := ZONE_STYLE.has(zone)
+	if zoned:
+		var zone_info: Array = ZONE_STYLE[zone]
+		style.bg_color = zone_info[1] as Color
+	else:
+		style.bg_color = Color(1.0, 1.0, 1.0, 0.06)
+	style.content_margin_left = 2.0
+	style.content_margin_right = 2.0
+	style.content_margin_top = 2.0
+	style.content_margin_bottom = 2.0
+	badge.add_theme_stylebox_override("panel", style)
+	badge.custom_minimum_size = Vector2(30.0, 26.0)
+	badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var color := UiKit.BG_DEEP if zoned else (UiKit.GOLD if highlight else UiKit.SOFT)
+	var label := UiKit.label(str(rank), 13, color, true)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	badge.add_child(label)
+	return badge
+
+func _form_row(form: Array) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 3)
+	row.custom_minimum_size = Vector2(0.0, 14.0)
+	if form.is_empty():
+		row.add_child(UiKit.label("—", 13, UiKit.DIM))
+		return row
+	for entry in form:
+		row.add_child(_form_badge(str(entry)))
+	return row
+
+func _form_badge(letter: String) -> Control:
+	var color: Color = FORM_COLORS.get(letter, UiKit.DIM)
+	var badge := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = color
+	badge.add_theme_stylebox_override("panel", style)
+	badge.custom_minimum_size = Vector2(15.0, 14.0)
+	badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var label := UiKit.label(letter, 9, UiKit.BG_DEEP, true)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	badge.add_child(label)
+	return badge
+
+func _build_legend(division: int) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 16)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_child(UiKit.label("LEYENDA", 9, UiKit.DIM, true))
+	var zones: Array = ZONE_LEGENDS.get(division, [])
+	for key in zones:
+		var zone_info: Array = ZONE_STYLE[str(key)]
+		var item := HBoxContainer.new()
+		item.add_theme_constant_override("separation", 5)
+		var dot := PanelContainer.new()
+		var dot_style := StyleBoxFlat.new()
+		dot_style.bg_color = zone_info[1] as Color
+		dot.add_theme_stylebox_override("panel", dot_style)
+		dot.custom_minimum_size = Vector2(10.0, 10.0)
+		dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		item.add_child(dot)
+		var text := UiKit.label(str(zone_info[0]), 9, UiKit.MUTED, true)
+		text.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		item.add_child(text)
+		row.add_child(item)
+	return row
+
+func _populate_squad() -> void:
+	var club := state.get_player_club()
+	var squad: Array[PlayerData] = []
+	for player in club.players:
+		squad.append(player)
+	squad.sort_custom(_compare_players)
+	var eleven_ids := {}
+	for player in club.starting_eleven():
+		eleven_ids[player.id] = true
+	var total_age := 0
 	for player in squad:
-		var starter := eleven_ids.has(player.id)
-		var name_color := UiKit.TEXT if starter else UiKit.MUTED
-		var number_color := UiKit.SOFT if starter else UiKit.DIM
-		var pos_color: Color = POSITION_COLORS.get(player.position, UiKit.TEXT)
-		var line := HBoxContainer.new()
-		line.add_theme_constant_override("separation", 10)
-		line.add_child(_cell(player.position, 46.0, HORIZONTAL_ALIGNMENT_LEFT, 17, pos_color))
-		line.add_child(_cell(player.name, 300.0, HORIZONTAL_ALIGNMENT_LEFT, 18, name_color))
-		line.add_child(_cell(str(player.age), 56.0, HORIZONTAL_ALIGNMENT_CENTER, 14, number_color, true))
-		line.add_child(_cell(str(player.overall), 56.0, HORIZONTAL_ALIGNMENT_CENTER, 15, name_color, true))
-		line.add_child(_cell(str(player.attack), 56.0, HORIZONTAL_ALIGNMENT_CENTER, 14, number_color, true))
-		line.add_child(_cell(str(player.defense), 56.0, HORIZONTAL_ALIGNMENT_CENTER, 14, number_color, true))
-		list.add_child(line)
+		total_age += player.age
+	var average_age := float(total_age) / maxf(1.0, float(squad.size()))
+	content_box.add_child(UiKit.label("%d jugadores · Media %d · Edad media %d años" % [squad.size(), int(round(club.overall_rating())), int(round(average_age))], 17, UiKit.TEXT))
+	content_box.add_child(UiKit.label("Toca un jugador para ver su ficha. Los titulares se muestran en color claro.", 14, UiKit.MUTED))
+	content_box.add_child(_build_sort_bar())
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 10)
+	header.add_child(_cell("POS", 52.0, HORIZONTAL_ALIGNMENT_LEFT, 10, UiKit.MUTED, true))
+	var name_heading := _cell("JUGADOR", 0.0, HORIZONTAL_ALIGNMENT_LEFT, 10, UiKit.MUTED, true)
+	name_heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(name_heading)
+	header.add_child(_cell("EDAD", 58.0, HORIZONTAL_ALIGNMENT_CENTER, 10, UiKit.MUTED, true))
+	header.add_child(_cell("MED", 58.0, HORIZONTAL_ALIGNMENT_CENTER, 10, UiKit.MUTED, true))
+	header.add_child(_cell("ATA", 58.0, HORIZONTAL_ALIGNMENT_CENTER, 10, UiKit.MUTED, true))
+	header.add_child(_cell("DEF", 58.0, HORIZONTAL_ALIGNMENT_CENTER, 10, UiKit.MUTED, true))
+	content_box.add_child(header)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	content_box.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.add_theme_constant_override("separation", 0)
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
+	for player in squad:
+		list.add_child(_squad_row(player, eleven_ids.has(player.id)))
+
+func _build_sort_bar() -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	var caption := UiKit.label("ORDENAR", 9, UiKit.MUTED, true)
+	caption.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(caption)
+	for option in SORT_OPTIONS:
+		var option_data: Array = option
+		var key := str(option_data[0])
+		var text := str(option_data[1])
+		if key == squad_sort_key:
+			text += " ^" if squad_sort_ascending else " v"
+		var button := UiKit.make_button(text, "gold" if key == squad_sort_key else "green", 10)
+		button.custom_minimum_size = Vector2(0.0, 34.0)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.pressed.connect(_on_sort_pressed.bind(key))
+		row.add_child(button)
+	return row
+
+func _squad_row(player: PlayerData, starter: bool) -> Control:
+	var button := UiKit.make_row_button(38.0)
+	button.pressed.connect(_on_player_pressed.bind(player))
+	var line := HBoxContainer.new()
+	line.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	line.offset_left = 4.0
+	line.offset_right = -4.0
+	line.add_theme_constant_override("separation", 10)
+	button.add_child(line)
+	var name_color := UiKit.TEXT if starter else UiKit.MUTED
+	var number_color := UiKit.SOFT if starter else UiKit.DIM
+	var position_color: Color = POSITION_COLORS.get(player.position, UiKit.TEXT)
+	var role_cell := _cell(player.role_code(), 52.0, HORIZONTAL_ALIGNMENT_LEFT, 16, position_color)
+	role_cell.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	line.add_child(role_cell)
+	var name_cell := _cell(player.name, 0.0, HORIZONTAL_ALIGNMENT_LEFT, 18, name_color)
+	name_cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_cell.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	name_cell.clip_text = true
+	line.add_child(name_cell)
+	line.add_child(_stat_cell(str(player.age), 14, number_color))
+	line.add_child(_stat_cell(str(player.overall), 15, name_color))
+	line.add_child(_stat_cell(str(player.attack), 14, number_color))
+	line.add_child(_stat_cell(str(player.defense), 14, number_color))
+	UiKit.click_through(line)
+	return button
+
+func _stat_cell(text: String, size: int, color: Color) -> Label:
+	var cell := _cell(text, 58.0, HORIZONTAL_ALIGNMENT_CENTER, size, color, true)
+	cell.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return cell
 
 func _populate_results() -> void:
 	if state.last_results.is_empty():
@@ -363,37 +537,72 @@ func _populate_results() -> void:
 		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		content_box.add_child(empty)
 		return
-	var league := state.get_player_league()
-	var own_results: Array = []
-	var other_results: Array = []
-	for result in state.last_results:
-		var entry: Dictionary = result
-		if int(entry.get("division", 0)) == league.division:
-			own_results.append(entry)
-		else:
-			other_results.append(entry)
-	var header := HBoxContainer.new()
-	header.add_theme_constant_override("separation", 10)
-	header.add_child(_cell("DIV", 40.0, HORIZONTAL_ALIGNMENT_CENTER, 10, UiKit.MUTED, true))
-	header.add_child(_cell("LOCAL", 235.0, HORIZONTAL_ALIGNMENT_RIGHT, 10, UiKit.MUTED, true))
-	header.add_child(_cell("RESULTADO", 110.0, HORIZONTAL_ALIGNMENT_CENTER, 10, UiKit.MUTED, true))
-	header.add_child(_cell("VISITANTE", 235.0, HORIZONTAL_ALIGNMENT_LEFT, 10, UiKit.MUTED, true))
-	content_box.add_child(header)
-	var ordered: Array = []
-	ordered.append_array(own_results)
-	ordered.append_array(other_results)
-	for result in ordered:
-		var entry: Dictionary = result
-		var highlight := int(entry["home_id"]) == state.player_club_id or int(entry["away_id"]) == state.player_club_id
-		var team_color := UiKit.GOLD if highlight else UiKit.TEXT
-		var division_tag := "D1" if int(entry["division"]) == 1 else "D2"
-		var line := HBoxContainer.new()
-		line.add_theme_constant_override("separation", 10)
-		line.add_child(_cell(division_tag, 40.0, HORIZONTAL_ALIGNMENT_CENTER, 11, UiKit.GOLD if highlight else UiKit.DIM, true))
-		line.add_child(_cell(str(entry["home"]), 235.0, HORIZONTAL_ALIGNMENT_RIGHT, 17, team_color))
-		line.add_child(_cell("%d - %d" % [int(entry["home_goals"]), int(entry["away_goals"])], 110.0, HORIZONTAL_ALIGNMENT_CENTER, 16, UiKit.GOLD, true))
-		line.add_child(_cell(str(entry["away"]), 235.0, HORIZONTAL_ALIGNMENT_LEFT, 17, team_color))
-		content_box.add_child(line)
+	var player_league := state.get_player_league()
+	var other_division := 1 if player_league.division == 2 else 2
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	content_box.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.add_theme_constant_override("separation", 3)
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
+	var shown_any := false
+	for division in [player_league.division, other_division]:
+		var entries: Array = []
+		for result in state.last_results:
+			var entry: Dictionary = result
+			if int(entry.get("division", 0)) == division:
+				entries.append(entry)
+		if entries.is_empty():
+			continue
+		shown_any = true
+		var league := state.get_league(int(division))
+		var played_matchday := 1
+		if league != null:
+			played_matchday = maxi(league.matchday, 1)
+		list.add_child(UiKit.label("%s · JORNADA %d" % [_division_tag(int(division)), played_matchday], 11, UiKit.GOLD, true))
+		for entry in entries:
+			var result_entry: Dictionary = entry
+			list.add_child(_result_row(result_entry))
+		list.add_child(UiKit.spacer(false, false))
+	if not shown_any:
+		content_box.add_child(UiKit.label("Sin resultados en esta jornada.", 18, UiKit.MUTED))
+
+func _result_row(entry: Dictionary) -> Control:
+	var button := UiKit.make_row_button(40.0)
+	button.pressed.connect(_on_result_pressed.bind(entry))
+	var line := HBoxContainer.new()
+	line.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	line.offset_left = 6.0
+	line.offset_right = -6.0
+	line.add_theme_constant_override("separation", 10)
+	button.add_child(line)
+	var home_id := int(entry["home_id"])
+	var away_id := int(entry["away_id"])
+	var home_color := UiKit.GOLD if home_id == state.player_club_id else UiKit.TEXT
+	var away_color := UiKit.GOLD if away_id == state.player_club_id else UiKit.TEXT
+	var home_label := UiKit.label(str(entry["home"]), 17, home_color)
+	home_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	home_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	home_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	home_label.clip_text = true
+	line.add_child(home_label)
+	line.add_child(UiKit.crest(home_id, 22))
+	var score := UiKit.label("%d - %d" % [int(entry["home_goals"]), int(entry["away_goals"])], 16, UiKit.GOLD, true)
+	score.custom_minimum_size.x = 76.0
+	score.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	score.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	line.add_child(score)
+	line.add_child(UiKit.crest(away_id, 22))
+	var away_label := UiKit.label(str(entry["away"]), 17, away_color)
+	away_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	away_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	away_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	away_label.clip_text = true
+	line.add_child(away_label)
+	UiKit.click_through(line)
+	return button
 
 func _cell(text: String, width: float, alignment: int, size: int, color: Color, heading: bool = false) -> Label:
 	var cell := UiKit.label(text, size, color, heading)
@@ -401,14 +610,276 @@ func _cell(text: String, width: float, alignment: int, size: int, color: Color, 
 	cell.horizontal_alignment = alignment
 	return cell
 
-func _compare_squad(a: PlayerData, b: PlayerData) -> bool:
-	var order_a: int = int(POSITION_ORDER.get(a.position, 9))
-	var order_b: int = int(POSITION_ORDER.get(b.position, 9))
-	if order_a != order_b:
-		return order_a < order_b
-	if a.overall != b.overall:
-		return a.overall > b.overall
-	return a.name < b.name
+func _compare_players(a: PlayerData, b: PlayerData) -> bool:
+	var less := false
+	var equal := false
+	match squad_sort_key:
+		"age":
+			less = a.age < b.age
+			equal = a.age == b.age
+		"overall":
+			less = a.overall > b.overall
+			equal = a.overall == b.overall
+		"name":
+			var order := a.name.naturalnocasecmp_to(b.name)
+			less = order < 0
+			equal = order == 0
+		_:
+			var role_a: int = int(ROLE_ORDER.get(a.role_code(), 99))
+			var role_b: int = int(ROLE_ORDER.get(b.role_code(), 99))
+			less = role_a < role_b
+			equal = role_a == role_b
+	if equal:
+		if a.overall != b.overall:
+			return a.overall > b.overall
+		if a.name != b.name:
+			return a.name.naturalnocasecmp_to(b.name) < 0
+		return a.id < b.id
+	return less if squad_sort_ascending else not less
+
+func _division_tag(division: int) -> String:
+	return "PRIMERA DIVISION" if division == 1 else "SEGUNDA DIVISION"
+
+func _open_overlay(panel: Control) -> void:
+	UiKit.clear_children(_overlay)
+	var dim := ColorRect.new()
+	dim.color = Color(0.03, 0.07, 0.05, 0.88)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overlay.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_overlay.add_child(center)
+	center.add_child(panel)
+	_overlay.visible = true
+
+func _close_overlay() -> void:
+	if _overlay == null:
+		return
+	_overlay.visible = false
+	UiKit.clear_children(_overlay)
+
+func _open_player_sheet(player: PlayerData) -> void:
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(560.0, 0.0)
+	panel.add_theme_stylebox_override("panel", UiKit.panel_box(false, 20, 16))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	panel.add_child(box)
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 12)
+	box.add_child(top)
+	var role_color: Color = POSITION_COLORS.get(player.position, UiKit.TEXT)
+	var role_chip := PanelContainer.new()
+	var chip_style := StyleBoxFlat.new()
+	chip_style.bg_color = role_color
+	chip_style.content_margin_left = 8.0
+	chip_style.content_margin_right = 8.0
+	chip_style.content_margin_top = 4.0
+	chip_style.content_margin_bottom = 4.0
+	role_chip.add_theme_stylebox_override("panel", chip_style)
+	role_chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	role_chip.add_child(UiKit.label(player.role_code(), 14, UiKit.BG_DEEP, true))
+	top.add_child(role_chip)
+	var title_box := VBoxContainer.new()
+	title_box.add_theme_constant_override("separation", 0)
+	title_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var name_label := UiKit.label(player.name, 28, UiKit.TEXT)
+	name_label.clip_text = true
+	title_box.add_child(name_label)
+	title_box.add_child(UiKit.label("%s · %d años" % [player.role_name(), player.age], 16, UiKit.MUTED))
+	top.add_child(title_box)
+
+	var starter := false
+	var club := state.get_player_club()
+	if club != null:
+		for eleven_player in club.starting_eleven():
+			if eleven_player.id == player.id:
+				starter = true
+	var summary := HBoxContainer.new()
+	summary.add_theme_constant_override("separation", 18)
+	box.add_child(summary)
+	summary.add_child(_summary_block("MEDIA", str(player.overall), UiKit.GOLD, 32))
+	summary.add_child(_summary_block("POTENCIAL", str(player.potential), UiKit.SOFT, 24))
+	summary.add_child(_summary_block("ESTADO", "TITULAR" if starter else "SUPLENTE", Color("7fc98f") if starter else UiKit.MUTED, 13))
+
+	box.add_child(UiKit.label("ATRIBUTOS", 10, UiKit.MUTED, true))
+	box.add_child(_attribute_bar("ATAQUE", player.attack, Color("e58a7a")))
+	box.add_child(_attribute_bar("DEFENSA", player.defense, Color("7fb5e6")))
+	box.add_child(_attribute_bar("MEDIA", player.overall, UiKit.GOLD))
+	box.add_child(_attribute_bar("POTENCIAL", player.potential, Color("7fc98f")))
+
+	var close_button := UiKit.make_button("CERRAR", "gold", 16)
+	close_button.custom_minimum_size = Vector2(0.0, 46.0)
+	close_button.pressed.connect(_close_overlay)
+	box.add_child(close_button)
+	_open_overlay(panel)
+
+func _summary_block(caption: String, value: String, color: Color, value_size: int) -> Control:
+	var block := VBoxContainer.new()
+	block.add_theme_constant_override("separation", 0)
+	block.add_child(UiKit.label(caption, 9, UiKit.MUTED, true))
+	block.add_child(UiKit.label(value, value_size, color, true))
+	return block
+
+func _attribute_bar(title: String, value: int, color: Color) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	var title_label := UiKit.label(title, 10, UiKit.MUTED, true)
+	title_label.custom_minimum_size.x = 120.0
+	title_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(title_label)
+	var value_label := UiKit.label(str(value), 14, UiKit.TEXT, true)
+	value_label.custom_minimum_size.x = 34.0
+	value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	value_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(value_label)
+	var bar := HBoxContainer.new()
+	bar.add_theme_constant_override("separation", 0)
+	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var fill := ColorRect.new()
+	fill.color = color
+	fill.custom_minimum_size = Vector2(0.0, 10.0)
+	fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fill.size_flags_stretch_ratio = float(maxi(value, 1))
+	bar.add_child(fill)
+	var rest := ColorRect.new()
+	rest.color = Color(1.0, 1.0, 1.0, 0.10)
+	rest.custom_minimum_size = Vector2(0.0, 10.0)
+	rest.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rest.size_flags_stretch_ratio = float(maxi(100 - value, 1))
+	bar.add_child(rest)
+	row.add_child(bar)
+	return row
+
+func _open_match_detail(entry: Dictionary) -> void:
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(590.0, 0.0)
+	panel.add_theme_stylebox_override("panel", UiKit.panel_box(false, 20, 16))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	panel.add_child(box)
+	var division := int(entry.get("division", 2))
+	var matchday := int(entry.get("matchday", -1))
+	var heading := _division_tag(division)
+	if matchday >= 0:
+		heading += " · JORNADA %d" % (matchday + 1)
+	var title := UiKit.label(heading, 11, UiKit.GOLD, true)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(title)
+
+	var score_row := HBoxContainer.new()
+	score_row.add_theme_constant_override("separation", 12)
+	box.add_child(score_row)
+	score_row.add_child(_detail_team_column(int(entry["home_id"]), str(entry["home"])))
+	var middle := VBoxContainer.new()
+	middle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	middle.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	middle.add_theme_constant_override("separation", 0)
+	score_row.add_child(middle)
+	var score := UiKit.label("%d - %d" % [int(entry["home_goals"]), int(entry["away_goals"])], 38, UiKit.GOLD, true)
+	score.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	middle.add_child(score)
+	var final_label := UiKit.label("FINAL", 9, UiKit.MUTED, true)
+	final_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	middle.add_child(final_label)
+	score_row.add_child(_detail_team_column(int(entry["away_id"]), str(entry["away"])))
+
+	box.add_child(UiKit.label("GOLES", 10, UiKit.MUTED, true))
+	var events: Array = entry.get("events", [])
+	if events.is_empty():
+		box.add_child(UiKit.label("Sin goles.", 17, UiKit.MUTED))
+	else:
+		for event in events:
+			var item: Dictionary = event
+			var line := HBoxContainer.new()
+			line.add_theme_constant_override("separation", 10)
+			var minute_label := UiKit.label("%d'" % int(item["minute"]), 14, UiKit.GOLD, true)
+			minute_label.custom_minimum_size.x = 44.0
+			minute_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			line.add_child(minute_label)
+			var scorer_label := UiKit.label("%s  ·  %s" % [str(item["player"]), _entry_club_name(entry, int(item["club_id"]))], 17, UiKit.TEXT)
+			scorer_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			scorer_label.clip_text = true
+			line.add_child(scorer_label)
+			box.add_child(line)
+
+	var stats_value = entry.get("stats", {})
+	if typeof(stats_value) == TYPE_DICTIONARY and stats_value.has("home") and stats_value.has("away"):
+		var home_stats: Dictionary = stats_value["home"]
+		var away_stats: Dictionary = stats_value["away"]
+		box.add_child(UiKit.label("ESTADISTICAS", 10, UiKit.MUTED, true))
+		var possession_row := _value_row("POSESION", "%d%%" % int(home_stats["possession"]), "%d%%" % int(away_stats["possession"]))
+		box.add_child(possession_row)
+		box.add_child(_split_bar(int(home_stats["possession"]), int(away_stats["possession"])))
+		box.add_child(_value_row("TIROS", str(int(home_stats["shots"])), str(int(away_stats["shots"]))))
+		box.add_child(_value_row("A PUERTA", str(int(home_stats["on_target"])), str(int(away_stats["on_target"]))))
+		box.add_child(_value_row("xG", "%.2f" % float(home_stats["xg"]), "%.2f" % float(away_stats["xg"])))
+	else:
+		box.add_child(UiKit.label("Sin estadisticas de este partido.", 16, UiKit.MUTED))
+
+	var close_button := UiKit.make_button("CERRAR", "gold", 16)
+	close_button.custom_minimum_size = Vector2(0.0, 46.0)
+	close_button.pressed.connect(_close_overlay)
+	box.add_child(close_button)
+	_open_overlay(panel)
+
+func _detail_team_column(club_id: int, club_name: String) -> Control:
+	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.add_theme_constant_override("separation", 4)
+	column.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var crest := UiKit.crest(club_id, 52)
+	crest.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	column.add_child(crest)
+	var name_label := UiKit.label(club_name, 18, UiKit.TEXT)
+	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	name_label.clip_text = true
+	column.add_child(name_label)
+	return column
+
+func _value_row(title: String, home_text: String, away_text: String) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	var home_value := UiKit.label(home_text, 15, UiKit.TEXT, true)
+	home_value.custom_minimum_size.x = 100.0
+	home_value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	row.add_child(home_value)
+	var title_label := UiKit.label(title, 10, UiKit.MUTED, true)
+	title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(title_label)
+	var away_value := UiKit.label(away_text, 15, UiKit.TEXT, true)
+	away_value.custom_minimum_size.x = 100.0
+	away_value.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	row.add_child(away_value)
+	return row
+
+func _split_bar(home_value: int, away_value: int) -> Control:
+	var bars := HBoxContainer.new()
+	bars.add_theme_constant_override("separation", 2)
+	var home_bar := ColorRect.new()
+	home_bar.color = UiKit.GOLD
+	home_bar.custom_minimum_size = Vector2(0.0, 10.0)
+	home_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	home_bar.size_flags_stretch_ratio = float(maxi(home_value, 1))
+	bars.add_child(home_bar)
+	var away_bar := ColorRect.new()
+	away_bar.color = AWAY_BAR_COLOR
+	away_bar.custom_minimum_size = Vector2(0.0, 10.0)
+	away_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	away_bar.size_flags_stretch_ratio = float(maxi(away_value, 1))
+	bars.add_child(away_bar)
+	return bars
+
+func _entry_club_name(entry: Dictionary, club_id: int) -> String:
+	if club_id == int(entry["home_id"]):
+		return str(entry["home"])
+	if club_id == int(entry["away_id"]):
+		return str(entry["away"])
+	return ""
 
 func _on_tab_pressed(index: int) -> void:
 	if index == active_tab:
@@ -416,6 +887,20 @@ func _on_tab_pressed(index: int) -> void:
 	active_tab = index
 	_style_tabs()
 	_populate_content()
+
+func _on_sort_pressed(key: String) -> void:
+	if key == squad_sort_key:
+		squad_sort_ascending = not squad_sort_ascending
+	else:
+		squad_sort_key = key
+		squad_sort_ascending = key != "overall"
+	_populate_content()
+
+func _on_player_pressed(player: PlayerData) -> void:
+	_open_player_sheet(player)
+
+func _on_result_pressed(entry: Dictionary) -> void:
+	_open_match_detail(entry)
 
 func _on_fullscreen_pressed() -> void:
 	fullscreen_requested.emit()

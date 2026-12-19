@@ -30,6 +30,24 @@ func division_name() -> String:
 func is_finished() -> bool:
 	return matchday >= calendar.size()
 
+func zone_for_rank(rank: int) -> String:
+	var total := clubs.size()
+	if total == 0 or rank < 1 or rank > total:
+		return ""
+	if division == 2:
+		if rank <= 2:
+			return "promotion"
+		if rank <= 4:
+			return "playoff"
+	else:
+		if rank == 1:
+			return "champion"
+		if rank <= 4:
+			return "europa"
+	if rank >= total - 1:
+		return "relegation"
+	return ""
+
 func get_club(club_id: int) -> ClubData:
 	for club in clubs:
 		if club.id == club_id:
@@ -52,6 +70,7 @@ func simulate_matchday(rng: RandomNumberGenerator, override_club_id: int = -1, o
 		_apply_result(home.id, away.id, result.home_goals, result.away_goals)
 		results.append({
 			"division": division,
+			"matchday": matchday,
 			"home_id": home.id,
 			"away_id": away.id,
 			"home": home.name,
@@ -102,6 +121,9 @@ static func from_dict(data: Dictionary) -> League:
 	league.matchday = int(data["matchday"])
 	league.standings.clear()
 	for row in data["standings"]:
+		var form: Array = []
+		for entry in row.get("form", []):
+			form.append(str(entry))
 		league.standings[int(row["club_id"])] = {
 			"club_id": int(row["club_id"]),
 			"played": int(row["played"]),
@@ -111,6 +133,7 @@ static func from_dict(data: Dictionary) -> League:
 			"gf": int(row["gf"]),
 			"ga": int(row["ga"]),
 			"points": int(row["points"]),
+			"form": form,
 		}
 	return league
 
@@ -126,6 +149,7 @@ func _reset_table() -> void:
 			"gf": 0,
 			"ga": 0,
 			"points": 0,
+			"form": [],
 		}
 
 func _apply_result(home_id: int, away_id: int, home_goals: int, away_goals: int) -> void:
@@ -141,15 +165,27 @@ func _apply_result(home_id: int, away_id: int, home_goals: int, away_goals: int)
 		home_row["won"] += 1
 		away_row["lost"] += 1
 		home_row["points"] += POINTS_WIN
+		_record_form(home_row, "V")
+		_record_form(away_row, "D")
 	elif home_goals < away_goals:
 		away_row["won"] += 1
 		home_row["lost"] += 1
 		away_row["points"] += POINTS_WIN
+		_record_form(home_row, "D")
+		_record_form(away_row, "V")
 	else:
 		home_row["drawn"] += 1
 		away_row["drawn"] += 1
 		home_row["points"] += POINTS_DRAW
 		away_row["points"] += POINTS_DRAW
+		_record_form(home_row, "E")
+		_record_form(away_row, "E")
+
+func _record_form(row: Dictionary, outcome: String) -> void:
+	var form: Array = row["form"]
+	form.append(outcome)
+	while form.size() > 5:
+		form.pop_front()
 
 func _build_calendar(rng: RandomNumberGenerator) -> Array:
 	var ids: Array[int] = []

@@ -40,6 +40,13 @@ const POSITION_PLAN := [
 	"FW", "FW", "FW", "FW",
 ]
 
+const ROLE_PLAN := [
+	"POR", "POR", "POR",
+	"DFC", "DFC", "DFC", "DFC", "DFC", "LD", "LI",
+	"MC", "MC", "MC", "MCD", "MCO", "MD", "MI",
+	"DC", "DC", "ED", "EI",
+]
+
 static func build(rng: RandomNumberGenerator) -> Dictionary:
 	var all_clubs: Array[ClubData] = []
 	var next_player_id := 1
@@ -51,8 +58,8 @@ static func build(rng: RandomNumberGenerator) -> Dictionary:
 			club.name = str(names[club_index])
 			club.division = division
 			var club_bonus := rng.randi_range(-5, 5)
-			for position in POSITION_PLAN:
-				club.players.append(_make_player(next_player_id, rng, division, club_bonus, position))
+			for index in range(POSITION_PLAN.size()):
+				club.players.append(_make_player(next_player_id, rng, division, club_bonus, str(POSITION_PLAN[index]), str(ROLE_PLAN[index])))
 				next_player_id += 1
 			all_clubs.append(club)
 	var division_one_clubs: Array[ClubData] = []
@@ -72,12 +79,13 @@ static func build(rng: RandomNumberGenerator) -> Dictionary:
 		"player_club_id": division_two_clubs[6].id,
 	}
 
-static func _make_player(id: int, rng: RandomNumberGenerator, division: int, club_bonus: int, position: String) -> PlayerData:
+static func _make_player(id: int, rng: RandomNumberGenerator, division: int, club_bonus: int, position: String, role: String) -> PlayerData:
 	var player := PlayerData.new()
 	player.id = id
 	player.name = str(FIRST_NAMES[rng.randi_range(0, FIRST_NAMES.size() - 1)]) + " " + str(LAST_NAMES[rng.randi_range(0, LAST_NAMES.size() - 1)])
 	player.age = rng.randi_range(17, 35)
 	player.position = position
+	player.role = role
 	var division_bonus := 7 if division == 1 else 0
 	var base := rng.randi_range(48, 80) + division_bonus + club_bonus
 	player.overall = clampi(base, 42, 88)
@@ -96,6 +104,31 @@ static func _make_player(id: int, rng: RandomNumberGenerator, division: int, clu
 		"FW":
 			player.attack += 8
 			player.defense -= 8
+	match role:
+		"POR":
+			player.defense += 2
+		"DFC":
+			player.defense += 3
+		"LD", "LI":
+			player.attack += 2
+			player.defense += 2
+		"MCD":
+			player.defense += 4
+			player.attack -= 3
+		"MC":
+			player.attack += 1
+			player.defense += 1
+		"MCO":
+			player.attack += 4
+			player.defense -= 3
+		"MD", "MI":
+			player.attack += 3
+			player.defense -= 2
+		"ED", "EI":
+			player.attack += 3
+			player.defense -= 2
+		"DC":
+			player.attack += 3
 	player.attack = clampi(player.attack, 20, 95)
 	player.defense = clampi(player.defense, 20, 95)
 	if player.age <= 23:

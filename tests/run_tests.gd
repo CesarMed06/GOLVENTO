@@ -11,6 +11,8 @@ func _init() -> void:
 	_test_match_simulation()
 	_test_live_match_flow()
 	_test_full_season()
+	_test_squad_roles()
+	_test_zones_and_form()
 	_test_save_load()
 	_test_determinism()
 	if failures == 0:
@@ -242,6 +244,84 @@ func _test_full_season() -> void:
 		var table := league.standings_table()
 		_check(int(table[0]["points"]) >= int(table[1]["points"]), "champion leads the table")
 
+func _test_squad_roles() -> void:
+	print("\n[squad roles]")
+	var state := GameState.create_new(1008)
+	var valid := true
+	var names_ok := true
+	var complete := true
+	var line_roles := {
+		"GK": ["POR"],
+		"DF": ["DFC", "LD", "LI"],
+		"MF": ["MCD", "MC", "MCO", "MD", "MI"],
+		"FW": ["DC", "ED", "EI"],
+	}
+	for league in state.leagues:
+		for club in league.clubs:
+			var roles := {}
+			for player in club.players:
+				var code := player.role_code()
+				roles[code] = true
+				var allowed: Array = line_roles.get(player.position, [])
+				if not (code in allowed):
+					valid = false
+				if player.role_name() == "":
+					names_ok = false
+			for needed in ["POR", "DFC", "LD", "LI", "MCD", "MC", "MCO", "MD", "MI", "DC", "ED", "EI"]:
+				if not roles.has(str(needed)):
+					complete = false
+	_check(valid, "every player role matches the line on the pitch")
+	_check(names_ok, "every role has a Spanish display name")
+	_check(complete, "every club covers all twelve roles")
+
+func _test_zones_and_form() -> void:
+	print("\n[zones and form]")
+	var state := GameState.create_new(1009)
+	var first := state.get_league(1)
+	var second := state.get_league(2)
+	_check(first.zone_for_rank(1) == "champion" and first.zone_for_rank(2) == "europa" and first.zone_for_rank(4) == "europa" and first.zone_for_rank(5) == "", "division one zones: champion and Europe")
+	_check(first.zone_for_rank(10) == "" and first.zone_for_rank(11) == "relegation" and first.zone_for_rank(12) == "relegation", "division one zones: two relegation places")
+	_check(second.zone_for_rank(1) == "promotion" and second.zone_for_rank(2) == "promotion" and second.zone_for_rank(3) == "playoff" and second.zone_for_rank(4) == "playoff" and second.zone_for_rank(5) == "", "division two zones: promotion and playoff")
+	_check(second.zone_for_rank(11) == "relegation" and second.zone_for_rank(12) == "relegation", "division two zones: two relegation places")
+	var guard := 0
+	var form_valid := true
+	while not state.is_season_finished() and guard < 30:
+		state.play_next_matchday()
+		guard += 1
+		for league in state.leagues:
+			for club in league.clubs:
+				var row: Dictionary = league.standings[club.id]
+				if (row["form"] as Array).size() > 5:
+					form_valid = false
+	_check(form_valid, "form never keeps more than the last five games")
+	var final_valid := true
+	var counts_valid := true
+	for league in state.leagues:
+		for club in league.clubs:
+			var row: Dictionary = league.standings[club.id]
+			var form: Array = row["form"]
+			if form.size() != 5:
+				final_valid = false
+			var wins := 0
+			var draws := 0
+			var losses := 0
+			for entry in form:
+				match str(entry):
+					"V":
+						wins += 1
+					"E":
+						draws += 1
+					"D":
+						losses += 1
+					_:
+						final_valid = false
+			if wins > int(row["won"]) or draws > int(row["drawn"]) or losses > int(row["lost"]):
+				counts_valid = false
+	_check(final_valid, "after a full season every club shows five form badges")
+	_check(counts_valid, "form badges never exceed the season wins, draws or losses")
+	var result_entry: Dictionary = state.last_results[0]
+	_check(result_entry.has("matchday") and int(result_entry["matchday"]) == 21, "matchday results record their matchday")
+
 func _test_save_load() -> void:
 	print("\n[save and load]")
 	var state := GameState.create_new(1005)
@@ -261,6 +341,41 @@ func _test_save_load() -> void:
 			original_points += int(state.get_player_league().standings[club.id]["points"])
 			loaded_points += int(loaded.get_player_league().standings[club.id]["points"])
 		_check(original_points == loaded_points, "standings survive the roundtrip")
+		var roles_ok := true
+		var form_ok := true
+		for league in state.leagues:
+			var loaded_league := loaded.get_league(league.division)
+			for club in league.clubs:
+				var loaded_club := loaded_league.get_club(club.id)
+				for index in range(club.players.size()):
+					if club.players[index].role_code() != loaded_club.players[index].role_code():
+						roles_ok = false
+				if league.standings[club.id]["form"] != loaded_league.standings[club.id]["form"]:
+					form_ok = false
+		_check(roles_ok, "player roles survive the roundtrip")
+		_check(form_ok, "team form survives the roundtrip")
+		var legacy_data: Dictionary = JSON.parse_string(JSON.stringify(state.to_dict()))
+		for league_entry in legacy_data["leagues"]:
+			var league_dict: Dictionary = league_entry
+			for standing_row in league_dict["standings"]:
+				var row_dict: Dictionary = standing_row
+				row_dict.erase("form")
+			for club_entry in league_dict["clubs"]:
+				var club_dict: Dictionary = club_entry
+				for player_entry in club_dict["players"]:
+					var player_dict: Dictionary = player_entry
+					player_dict.erase("role")
+		var legacy := GameState.from_dict(legacy_data)
+		var legacy_ok := legacy != null
+		if legacy != null:
+			for league in legacy.leagues:
+				for club in league.clubs:
+					for player in club.players:
+						if player.role_code() == "" or player.role_name() == "":
+							legacy_ok = false
+					if not (league.standings[club.id] as Dictionary).has("form"):
+						legacy_ok = false
+		_check(legacy_ok, "old saves without roles or form still load")
 		loaded.play_next_matchday()
 		_check(loaded.get_player_league().matchday == 4, "loaded state can continue")
 	if FileAccess.file_exists(TEST_SAVE_PATH):

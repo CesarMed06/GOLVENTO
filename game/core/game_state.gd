@@ -27,6 +27,12 @@ func get_player_league() -> League:
 				return league
 	return null
 
+func get_league(division: int) -> League:
+	for league in leagues:
+		if league.division == division:
+			return league
+	return null
+
 func get_player_club() -> ClubData:
 	var league := get_player_league()
 	if league == null:

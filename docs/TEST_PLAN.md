@@ -27,13 +27,21 @@ Live match flow:
 Standings/competitions:
 - Points, goal difference, tie-breakers correct.
 - Promotions/relegations apply correctly.
+- Form badges keep only the last five games and never exceed season wins, draws or losses.
+- Zone mapping matches the division (champion/Europe in division one; promotion/playoff
+  in division two; two relegation places in both).
+
+Squad:
+- Every player has a role code that matches the line on the pitch and a Spanish name.
+- Every club covers all twelve roles.
 
 Transfers:
 - No infinite money exploits.
 - AI clubs fill real needs.
 
 Save/load:
-- Round-trip preserves all state.
+- Round-trip preserves all state, including roles and form.
+- Old saves without roles or form still load.
 
 Performance:
 - Match simulation under budget on target device.

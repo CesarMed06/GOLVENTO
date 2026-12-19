@@ -18,9 +18,13 @@ club crests and kits, home screen with standings, squad and results, live match 
 with 22 players, clock, scoreboard, ticker, live stats, pause/speed/skip and a
 full-time summary. Headless suite: 43 checks.
 
-## Block 3 - Manager basics (next)
-Lineups, formations, roles, tactical instructions, substitutions, player attributes
-visible in the match, squad management.
+## Block 3 - Manager basics (in progress)
+First pass (done): BeSoccer-style standings with W/D/L, GF/GA/DG, last-five form
+badges and zone legend; Spanish positional roles (POR, DFC, LD, LI, MCD, MC, MCO,
+MD, MI, DC, ED, EI); squad sorting and player sheet; results with crests and a
+match detail view with scorers and stats; tagline removed.
+Still to do: main menu with career management and settings, lineups, formations,
+tactical instructions, substitutions, player attributes visible in the match.
 Acceptance: tactics change match outcomes; subs work mid-match; manager loop playable
 for a season.
 

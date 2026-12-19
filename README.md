@@ -1,17 +1,22 @@
 # GOLVENTO
 
-Football without limits.
-
 A mobile football manager built with pixel art and a deep, data-driven simulation.
 Offline-first. Android first.
 
 ## Status
 
-Playable prototype (Block 2: pixel matchday). One fictitious country, two divisions
-of 12 clubs, 504 players, calendar, standings, local saves and a live pixel match:
-22 players on a pixel pitch, passing and team movement, animated chances with xG,
-live stats, sound effects and a full-time summary.
-The home screen shows the club card, next fixture, standings, squad and results.
+Playable prototype. One fictitious country with two divisions of 12 clubs and 504
+players. The home screen shows the club card, the next fixture, a BeSoccer-style
+standings table (points, W/D/L, goals, goal difference, last-five form badges and
+promotion, Europe, playoff and relegation zones with a legend), a squad list with
+Spanish positions (POR, DFC, LD, LI, MCD, MC, MCO, MD, MI, DC, ED, EI), sorting and
+a player sheet, and matchday results with crests plus a per-match detail view with
+scorers and stats. The live pixel match plays the engine's chances on a pixel pitch
+with 22 players, passing and team movement, animated finishes, xG, live stats,
+sound effects and a full-time summary.
+
+Next: main menu with career management and settings, lineups, formations, tactics
+and substitutions, transfers, finances, cups and Football Packs.
 
 ## Tech stack
 
@@ -28,7 +33,7 @@ The home screen shows the club card, next fixture, standings, squad and results.
 ```
 game/          # gameplay modules (match engine, clubs, competitions, core, ui)
 assets/        # sprites, kits, crests, UI tiles, pitch, fonts
-tools/         # art generator
+tools/         # art and sound generators
 tests/         # automated tests
 docs/          # design, architecture, roadmap, test plan
 ```
@@ -39,8 +44,9 @@ Open the project in Godot 4.8 and press F5. The first launch creates a new caree
 JUGAR PARTIDO plays the next match in live pixel view (PAUSA, X1/X2/X4, SALTAR);
 SIMULAR JORNADA and SIMULAR TEMPORADA simulate instantly; GUARDAR and CARGAR use a
 local save file. On desktop the window opens at 450x800 to fit the screen; F11, Esc
-or the PANTALLA button toggle fullscreen. Export presets for Android come in a later
-block.
+or the PANTALLA button toggle fullscreen. Tap a player row in PLANTILLA to open its
+sheet, and a match row in RESULTADOS to open the match details. Export presets for
+Android come in a later block.
 
 ## Regenerate art and sound
 
@@ -55,8 +61,9 @@ python tools/build_sfx.py
 godot --headless --path . -s tests/run_tests.gd
 ```
 
-43 checks: world generation, calendar, 500 simulated matches with stats, live match
-flow, full season, save/load and determinism.
+57 checks: world generation, calendar, 500 simulated matches with stats, live match
+flow, full season, squad roles, standings zones and form, save/load (including old
+saves) and determinism.
 
 ## License
 

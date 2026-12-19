@@ -61,6 +61,25 @@ static func make_button(text: String, variant: String = "green", font_size: int 
 	button.pressed.connect(func() -> void: Sfx.play("click"))
 	return button
 
+static func make_row_button(min_height: float = 40.0) -> Button:
+	var button := Button.new()
+	button.custom_minimum_size = Vector2(0.0, min_height)
+	button.focus_mode = Control.FOCUS_NONE
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	button.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	button.add_theme_stylebox_override("hover", _flat_box(Color(1.0, 1.0, 1.0, 0.06)))
+	button.add_theme_stylebox_override("pressed", _flat_box(Color(1.0, 1.0, 1.0, 0.10)))
+	button.add_theme_stylebox_override("hover_pressed", _flat_box(Color(1.0, 1.0, 1.0, 0.10)))
+	button.pressed.connect(func() -> void: Sfx.play("click"))
+	return button
+
+static func click_through(node: Node) -> void:
+	if node is Control:
+		(node as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for child in node.get_children():
+		click_through(child)
+
 static func style_button(button: Button, variant: String = "green") -> void:
 	var gold := variant == "gold"
 	button.add_theme_stylebox_override("normal", _box(_button_texture("normal", gold), 16, 8, 16, 10))
@@ -122,6 +141,11 @@ static func clear_children(node: Node) -> void:
 	for child in node.get_children():
 		node.remove_child(child)
 		child.queue_free()
+
+static func _flat_box(color: Color) -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	box.bg_color = color
+	return box
 
 static func _button_texture(state: String, gold: bool) -> Texture2D:
 	if gold:

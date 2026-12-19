@@ -1,17 +1,16 @@
 extends Control
 
-const SAVE_PATH := "user://golvento_save.json"
-
 var state: GameState
+var current_slot: int = 0
 var current_view: Control
 
 func _ready() -> void:
 	RenderingServer.set_default_clear_color(UiKit.BG)
-	if SaveManager.has_save(SAVE_PATH):
-		state = SaveManager.load_state(SAVE_PATH)
-	if state == null:
-		state = GameState.create_new(randi())
-	_show_home("")
+	GameSettings.ensure_loaded()
+	if GameSettings.fullscreen:
+		get_window().mode = Window.MODE_FULLSCREEN
+	SaveManager.migrate_legacy_save()
+	_show_menu("")
 
 func _unhandled_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
@@ -32,13 +31,28 @@ func _toggle_fullscreen() -> void:
 		window.mode = Window.MODE_WINDOWED
 	else:
 		window.mode = Window.MODE_FULLSCREEN
+	GameSettings.fullscreen = not _is_fullscreen()
+	GameSettings.save_settings()
+
+func _show_menu(message: String = "") -> void:
+	var menu := MenuView.new(message)
+	menu.career_selected.connect(_on_career_selected)
+	menu.quit_requested.connect(_on_quit_requested)
+	_swap_view(menu)
+	state = null
 
 func _show_home(message: String) -> void:
-	var home := HomeView.new(state, message)
+	var home := HomeView.new(state, message, SaveManager.slot_path(current_slot))
 	home.play_match_requested.connect(_on_play_match_requested)
 	home.state_reloaded.connect(_on_state_reloaded)
 	home.fullscreen_requested.connect(_toggle_fullscreen)
+	home.menu_requested.connect(_on_menu_requested)
 	_swap_view(home)
+
+func _on_career_selected(slot: int, new_state: GameState) -> void:
+	current_slot = slot
+	state = new_state
+	_show_home("")
 
 func _on_state_reloaded(new_state: GameState) -> void:
 	state = new_state
@@ -55,7 +69,7 @@ func _on_play_match_requested() -> void:
 
 func _on_match_finished(result: MatchResult) -> void:
 	state.complete_player_match(result)
-	SaveManager.save_state(state, SAVE_PATH)
+	SaveManager.save_state(state, SaveManager.slot_path(current_slot))
 
 func _on_match_continue() -> void:
 	var league := state.get_player_league()
@@ -63,6 +77,12 @@ func _on_match_continue() -> void:
 	if state.is_season_finished():
 		message = "Temporada terminada. Revisa la clasificación."
 	_show_home(message)
+
+func _on_menu_requested() -> void:
+	_show_menu("")
+
+func _on_quit_requested() -> void:
+	get_tree().quit()
 
 func _swap_view(view: Control) -> void:
 	if current_view != null:

@@ -15,6 +15,10 @@ func _init() -> void:
 	_test_zones_and_form()
 	_test_save_load()
 	_test_determinism()
+	_test_club_choice()
+	_test_career_slots()
+	_test_settings()
+	_test_squad_sorting()
 	if failures == 0:
 		print("\nALL TESTS PASSED (%d checks)" % checks)
 		quit(0)
@@ -398,3 +402,122 @@ func _test_determinism() -> void:
 			if str(table_a[row_index]["club_name"]) != str(table_b[row_index]["club_name"]):
 				same = false
 	_check(same, "same seed produces the same table")
+
+func _test_club_choice() -> void:
+	print("\n[new career club choice]")
+	var base := GameState.create_new(1014)
+	var picked := GameState.create_new(1014, 3)
+	_check(picked.player_club_id == 3 and picked.get_player_league().division == 1, "a new career can start in a chosen first division club")
+	var home_picked := GameState.create_new(1014, 20)
+	_check(home_picked.player_club_id == 20 and home_picked.get_player_league().division == 2, "a new career can start in a chosen second division club")
+	var same_world := true
+	for league_index in range(base.leagues.size()):
+		var base_league := base.leagues[league_index]
+		var picked_league := picked.leagues[league_index]
+		for club_index in range(base_league.clubs.size()):
+			if base_league.clubs[club_index].overall_rating() != picked_league.clubs[club_index].overall_rating():
+				same_world = false
+			if base_league.clubs[club_index].players[0].name != picked_league.clubs[club_index].players[0].name:
+				same_world = false
+	_check(same_world, "choosing a club keeps the generated world of that seed")
+	var fallback := GameState.create_new(1014, 999)
+	_check(fallback.player_club_id == base.player_club_id, "an unknown club id falls back to the default club")
+
+func _test_career_slots() -> void:
+	print("\n[career slots]")
+	var dir := "user://golvento_test_careers"
+	var legacy_path := "user://golvento_test_legacy.json"
+	_wipe_test_careers(dir)
+	var state_a := GameState.create_new(1012)
+	state_a.play_next_matchday()
+	_check(SaveManager.save_state(state_a, legacy_path), "legacy save file is written")
+	_check(SaveManager.migrate_legacy_save(dir, legacy_path), "legacy save moves into the first career slot")
+	_check(not FileAccess.file_exists(legacy_path), "legacy save file is removed after migration")
+	_check(not SaveManager.migrate_legacy_save(dir, legacy_path), "migration does not run twice")
+	var migrated := SaveManager.load_career(1, dir)
+	_check(migrated != null and migrated.get_player_league().matchday == 1, "migrated career keeps its progress")
+	var state_b := GameState.create_new(1013, 3)
+	state_b.play_next_matchday()
+	state_b.play_next_matchday()
+	_check(SaveManager.save_career(state_b, 2, dir), "second career slot saves")
+	var slots := SaveManager.career_slots(dir)
+	_check(slots.size() == SaveManager.SLOT_COUNT, "menu lists every career slot")
+	if slots.size() == 3:
+		var first: Dictionary = slots[0]
+		var second: Dictionary = slots[1]
+		var third: Dictionary = slots[2]
+		var first_state := first["state"] as GameState
+		var second_state := second["state"] as GameState
+		_check(first_state != null and first_state.player_club_id == state_a.player_club_id, "slot one returns the migrated career")
+		_check(second_state != null and second_state.get_player_club().id == 3 and second_state.get_player_league().matchday == 2, "slot two returns the chosen club career")
+		_check(third["state"] == null, "empty slot has no state")
+	_check(SaveManager.delete_career(2, dir), "career slot can be deleted")
+	_check(SaveManager.load_career(2, dir) == null, "deleted slot is empty")
+	_wipe_test_careers(dir)
+
+func _wipe_test_careers(dir: String) -> void:
+	for slot in range(1, SaveManager.SLOT_COUNT + 1):
+		var path := SaveManager.slot_path(slot, dir)
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	if DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(dir)):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(dir))
+
+func _test_settings() -> void:
+	print("\n[settings]")
+	var path := "user://golvento_test_settings.cfg"
+	GameSettings.sound_enabled = false
+	GameSettings.sound_volume = 0.4
+	GameSettings.fullscreen = true
+	_check(GameSettings.save_settings(path), "settings file is written")
+	GameSettings.sound_enabled = true
+	GameSettings.sound_volume = 0.65
+	GameSettings.fullscreen = false
+	GameSettings.load_settings(path)
+	_check(not GameSettings.sound_enabled and is_equal_approx(GameSettings.sound_volume, 0.4) and GameSettings.fullscreen, "settings load back")
+	GameSettings.sound_enabled = true
+	GameSettings.sound_volume = 0.65
+	GameSettings.fullscreen = false
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+func _test_squad_sorting() -> void:
+	print("\n[squad sorting]")
+	var state := GameState.create_new(1015)
+	var view := HomeView.new(state)
+	var squad: Array[PlayerData] = []
+	for player in state.get_player_club().players:
+		squad.append(player)
+	view.squad_sort_key = "overall"
+	view.squad_sort_ascending = false
+	squad.sort_custom(view._compare_players)
+	var overall_ok := true
+	for index in range(squad.size() - 1):
+		if squad[index].overall < squad[index + 1].overall:
+			overall_ok = false
+	_check(overall_ok, "default squad sort lists the best overall first")
+	view.squad_sort_key = "attack"
+	view.squad_sort_ascending = false
+	squad.sort_custom(view._compare_players)
+	var attack_ok := true
+	for index in range(squad.size() - 1):
+		if squad[index].attack < squad[index + 1].attack:
+			attack_ok = false
+	_check(attack_ok, "attack sort lists the best attacker first")
+	view.squad_sort_key = "defense"
+	view.squad_sort_ascending = false
+	squad.sort_custom(view._compare_players)
+	var defense_ok := true
+	for index in range(squad.size() - 1):
+		if squad[index].defense < squad[index + 1].defense:
+			defense_ok = false
+	_check(defense_ok, "defense sort lists the best defender first")
+	view.squad_sort_key = "position"
+	view.squad_sort_ascending = true
+	squad.sort_custom(view._compare_players)
+	_check(squad[0].position == "GK" and squad[squad.size() - 1].position == "FW", "position sort starts with keepers and ends with forwards")
+	view.squad_sort_key = "age"
+	view.squad_sort_ascending = true
+	squad.sort_custom(view._compare_players)
+	_check(squad[0].age <= squad[squad.size() - 1].age, "age sort lists the youngest first")
+	view.free()

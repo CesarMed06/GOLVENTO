@@ -34,6 +34,15 @@ Standings/competitions:
 Squad:
 - Every player has a role code that matches the line on the pitch and a Spanish name.
 - Every club covers all twelve roles.
+- Default sort lists the best overall first; attack, defense, position and age sorts
+  order as expected.
+
+Career flow and settings:
+- A new career can start at any club; the generated world is the same for that seed.
+- Unknown club ids fall back to the default club.
+- Career slots save, list and delete independently.
+- A legacy single save migrates into slot 1 and is not migrated twice.
+- Settings survive a save/load round-trip.
 
 Transfers:
 - No infinite money exploits.

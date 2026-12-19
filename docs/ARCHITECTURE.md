@@ -10,10 +10,11 @@
 ## Module map
 
 - game/match_engine: chance-based simulation (shots, xG, outcomes, goal events, stats).
-- game/ui: UiKit theme and widgets, HomeView (club, fixture, standings, squad, results,
-  player sheet and match detail overlays), MatchView (live pixel match), main flow
-  controller.
-- game/core: GameState, save manager, Sfx sound helper, world and career flow.
+- game/ui: UiKit theme and widgets, MenuView (career slots, new career club picker,
+  settings), HomeView (club, fixture, standings, squad, results, player sheet and match
+  detail overlays), MatchView (live pixel match), main flow controller.
+- game/core: GameState, SaveManager (career slots and legacy migration), GameSettings
+  (sound and fullscreen preferences), Sfx sound helper, world and career flow.
 - game/players: attributes, positional role (POR, DFC, LD, LI, MCD, MC, MCO, MD, MI,
   DC, ED, EI), evolution, injuries, contracts, appearance.
 - game/tactics: formations, roles, instructions, set pieces.
@@ -57,9 +58,17 @@
   the keeper. Outcomes come from the engine's chance list, never from the visuals.
 - Audio: Sfx keeps a small pool of AudioStreamPlayers on the scene root and plays
   generated WAV effects (click, whistle, kick, save, miss, goal) from assets/audio/sfx.
-- Desktop window: viewport is 720x1280 with a 450x800 window override; F11, Esc or
-  the PANTALLA button toggle fullscreen. HomeView keeps a 684 px page centered on
-  wide screens; MatchView centers its 720x1280 scene.
+- Desktop window: viewport is 720x1280 with a 506x900 window override; F11, Esc or
+  the PANTALLA button toggle fullscreen and persist the choice through GameSettings.
+  HomeView and MenuView keep a 684 px page centered on wide screens; MatchView
+  centers its 720x1280 scene.
+- Flow: the game opens on MenuView. It lists three career slots from
+  user://careers/career_N.json; a legacy user://golvento_save.json is moved into slot 1
+  on launch. Creating a career rolls one seed, previews the 24 clubs and builds the
+  final state from that same seed and the chosen club. Inside a career, HomeView saves
+  to its slot path; MENU returns to MenuView.
+- Settings: GameSettings uses ConfigFile at user://settings.cfg for sound on/off,
+  volume and fullscreen. Sfx checks the setting before playing.
 
 ## Testing
 

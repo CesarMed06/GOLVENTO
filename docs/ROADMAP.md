@@ -23,8 +23,13 @@ First pass (done): BeSoccer-style standings with W/D/L, GF/GA/DG, last-five form
 badges and zone legend; Spanish positional roles (POR, DFC, LD, LI, MCD, MC, MCO,
 MD, MI, DC, ED, EI); squad sorting and player sheet; results with crests and a
 match detail view with scorers and stats; tagline removed.
-Still to do: main menu with career management and settings, lineups, formations,
-tactical instructions, substitutions, player attributes visible in the match.
+Second pass (done): main menu with three career slots (create at any club, continue,
+delete with confirmation); persistent settings (sound, fullscreen); legacy save
+migration; readability pass (larger text and form badges, brighter muted colours,
+desktop window 506x900); squad with MEDIA first, default sort by overall and extra
+sorting by attack and defense.
+Still to do: lineups, formations, tactical instructions, substitutions, match events
+(cards, offsides, injuries, fouls), a more realistic live match.
 Acceptance: tactics change match outcomes; subs work mid-match; manager loop playable
 for a season.
 

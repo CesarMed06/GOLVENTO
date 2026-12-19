@@ -9,7 +9,7 @@ var player_club_id: int = 0
 var leagues: Array[League] = []
 var last_results: Array = []
 
-static func create_new(seed_value: int) -> GameState:
+static func create_new(seed_value: int, chosen_club_id: int = -1) -> GameState:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
 	var world := WorldGenerator.build(rng)
@@ -18,6 +18,11 @@ static func create_new(seed_value: int) -> GameState:
 	state.season = 1
 	state.leagues = world["leagues"]
 	state.player_club_id = int(world["player_club_id"])
+	if chosen_club_id >= 0:
+		for league in state.leagues:
+			if league.get_club(chosen_club_id) != null:
+				state.player_club_id = chosen_club_id
+				break
 	return state
 
 func get_player_league() -> League:

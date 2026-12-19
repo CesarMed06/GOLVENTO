@@ -6,17 +6,21 @@ Offline-first. Android first.
 ## Status
 
 Playable prototype. One fictitious country with two divisions of 12 clubs and 504
-players. The home screen shows the club card, the next fixture, a BeSoccer-style
-standings table (points, W/D/L, goals, goal difference, last-five form badges and
-promotion, Europe, playoff and relegation zones with a legend), a squad list with
-Spanish positions (POR, DFC, LD, LI, MCD, MC, MCO, MD, MI, DC, ED, EI), sorting and
-a player sheet, and matchday results with crests plus a per-match detail view with
-scorers and stats. The live pixel match plays the engine's chances on a pixel pitch
-with 22 players, passing and team movement, animated finishes, xG, live stats,
-sound effects and a full-time summary.
+players. The main menu shows three career slots (start a career at any of the 24
+clubs, continue or delete a slot) and persistent settings (sound on/off, fullscreen).
+An older single save is moved into slot 1 on first launch. The home screen shows the
+club card, the next fixture, a BeSoccer-style standings table (points, W/D/L, goals,
+goal difference, last-five form badges and promotion, Europe, playoff and relegation
+zones with a legend), a squad list with Spanish positions (POR, DFC, LD, LI, MCD, MC,
+MCO, MD, MI, DC, ED, EI), sorted by overall by default and also by position, age,
+attack, defense or name, with a player sheet, plus matchday results with crests and a
+per-match detail view with scorers and stats. The live pixel match plays the engine's
+chances on a pixel pitch with 22 players, passing and team movement, animated
+finishes, xG, live stats, sound effects and a full-time summary.
 
-Next: main menu with career management and settings, lineups, formations, tactics
-and substitutions, transfers, finances, cups and Football Packs.
+Next: lineups, formations, tactics and substitutions; match events (cards, offsides,
+injuries) and a more realistic live match; transfers, finances, cups and Football
+Packs.
 
 ## Tech stack
 
@@ -40,12 +44,15 @@ docs/          # design, architecture, roadmap, test plan
 
 ## Running
 
-Open the project in Godot 4.8 and press F5. The first launch creates a new career.
-JUGAR PARTIDO plays the next match in live pixel view (PAUSA, X1/X2/X4, SALTAR);
-SIMULAR JORNADA and SIMULAR TEMPORADA simulate instantly; GUARDAR and CARGAR use a
-local save file. On desktop the window opens at 450x800 to fit the screen; F11, Esc
-or the PANTALLA button toggle fullscreen. Tap a player row in PLANTILLA to open its
-sheet, and a match row in RESULTADOS to open the match details. Export presets for
+Open the project in Godot 4.8 and press F5. The main menu lists three career slots.
+Creating a career lets you pick any club from the two divisions. Slots save to
+`user://careers/career_N.json`; an older single save is moved into slot 1 on first
+launch. Inside a career, JUGAR PARTIDO plays the next match in live pixel view
+(PAUSA, X1/X2/X4, SALTAR); SIMULAR JORNADA and SIMULAR TEMPORADA simulate instantly;
+GUARDAR and CARGAR use the career slot; MENU returns to the main menu. On desktop the
+window opens at 506x900 to fit the screen; F11, Esc or the PANTALLA button toggle
+fullscreen and the choice is saved in settings. Tap a player row in PLANTILLA to open
+its sheet, and a match row in RESULTADOS to open the match details. Export presets for
 Android come in a later block.
 
 ## Regenerate art and sound
@@ -61,9 +68,10 @@ python tools/build_sfx.py
 godot --headless --path . -s tests/run_tests.gd
 ```
 
-57 checks: world generation, calendar, 500 simulated matches with stats, live match
+80 checks: world generation, calendar, 500 simulated matches with stats, live match
 flow, full season, squad roles, standings zones and form, save/load (including old
-saves) and determinism.
+saves), determinism, club choice, career slots and migration, settings round-trip and
+squad sorting.
 
 ## License
 

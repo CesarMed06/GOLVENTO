@@ -37,7 +37,7 @@ movement reworked: team lines by lane and depth, ball-driven shifting, one press
 on the carrier, pairwise spacing so players do not pile up, outfielders kept out of
 the six-yard box, real pass flights with turnovers, keeper on his line, chance
 animation with assister, shooter, defender and keeper, midfield restart after each
-chance; single-file snapshot generator for external review (tools/make_snapshot.py).
+chance.
 Acceptance: tactics change match outcomes; subs work mid-match; manager loop playable
 for a season.
 

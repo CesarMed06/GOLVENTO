@@ -41,7 +41,7 @@ Packs.
 ```
 game/          # gameplay modules (match engine, clubs, competitions, core, ui)
 assets/        # sprites, kits, crests, UI tiles, pitch, fonts
-tools/         # art and sound generators, snapshot export
+tools/         # art and sound generators
 tests/         # automated tests
 docs/          # design, architecture, roadmap, test plan
 ```
@@ -76,17 +76,6 @@ godot --headless --path . -s tests/run_tests.gd
 flow, full season, squad roles, standings zones and form, save/load (including old
 saves), determinism, club choice, career slots and migration, settings round-trip and
 squad sorting.
-
-## Snapshot for review
-
-```
-python tools/make_snapshot.py
-```
-
-Writes `GOLVENTO_REPOMIX.md` next to the project folder (outside the repo): the
-repository tree and every text file in one Markdown document for external review.
-Binary assets are listed by name only and private notes are excluded. Run it after
-every change.
 
 ## License
 

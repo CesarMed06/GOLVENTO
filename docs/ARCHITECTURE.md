@@ -25,8 +25,7 @@
 - game/database_packs: import, validation, versioning.
 - game/stories: scenarios, campaigns, difficulty rating.
 - game/staff: employees, delegation, automation.
-- tools: offline art and sound generation scripts and the single-file snapshot export
-  (not part of the game runtime).
+- tools: offline art and sound generation scripts (not part of the game runtime).
 
 ## Data model (high level)
 
@@ -71,9 +70,6 @@
   the PANTALLA button toggle fullscreen and persist the choice through GameSettings.
   HomeView and MenuView keep a 684 px page centered on wide screens; MatchView
   centers its 720x1280 scene.
-- Single-file snapshot: tools/make_snapshot.py writes GOLVENTO_REPOMIX.md next to the
-  project folder (outside the repo) with the tree and every text file for external
-  review; binaries are listed by name only and private notes are excluded.
 - Flow: the game opens on MenuView. It lists three career slots from
   user://careers/career_N.json; a legacy user://golvento_save.json is moved into slot 1
   on launch. Creating a career rolls one seed, previews the 24 clubs and builds the

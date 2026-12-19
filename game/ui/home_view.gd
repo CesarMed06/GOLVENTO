@@ -14,8 +14,8 @@ const ROLE_ORDER := {"POR": 0, "LD": 1, "DFC": 2, "LI": 3, "MCD": 4, "MC": 5, "M
 const STANDING_COLUMNS := [["PTS", 38.0], ["PJ", 30.0], ["PG", 30.0], ["PE", 30.0], ["PP", 30.0], ["GF", 30.0], ["GC", 30.0], ["DG", 44.0]]
 const ZONE_STYLE := {
 	"champion": ["CAMPEON", Color("e3c063")],
-	"promotion": ["ASCENSO", Color("6fbf73")],
-	"playoff": ["PROMOCION", Color("5b9bd5")],
+	"promotion": ["ASCENSO DIRECTO", Color("6fbf73")],
+	"playoff": ["PLAYOFFS", Color("5b9bd5")],
 	"europa": ["EUROPA", Color("5b9bd5")],
 	"relegation": ["DESCENSO", Color("d96b62")],
 }
@@ -463,7 +463,7 @@ func _populate_squad() -> void:
 		total_age += player.age
 	var average_age := float(total_age) / maxf(1.0, float(squad.size()))
 	content_box.add_child(UiKit.label("%d jugadores · Media %d · Edad media %d años" % [squad.size(), int(round(club.overall_rating())), int(round(average_age))], 18, UiKit.TEXT))
-	content_box.add_child(UiKit.label("Toca un jugador para ver su ficha. Los titulares se muestran en color claro.", 15, UiKit.MUTED))
+	content_box.add_child(UiKit.label("Toca un jugador para ver su ficha. El once inicial se ve en color claro.", 15, UiKit.MUTED))
 	content_box.add_child(_build_sort_bar())
 	var header := HBoxContainer.new()
 	header.add_theme_constant_override("separation", 10)
@@ -492,16 +492,35 @@ func _build_sort_bar() -> Control:
 	row.add_theme_constant_override("separation", 6)
 	for option in SORT_OPTIONS:
 		var option_data: Array = option
-		var key := str(option_data[0])
-		var text := str(option_data[1])
-		if key == squad_sort_key:
-			text += " ^" if squad_sort_ascending else " v"
-		var button := UiKit.make_button(text, "gold" if key == squad_sort_key else "green", 10)
-		button.custom_minimum_size = Vector2(0.0, 36.0)
-		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		button.pressed.connect(_on_sort_pressed.bind(key))
-		row.add_child(button)
+		row.add_child(_sort_chip(str(option_data[0]), str(option_data[1])))
 	return row
+
+func _sort_chip(key: String, caption: String) -> Button:
+	var active := key == squad_sort_key
+	var button := UiKit.make_button("", "gold" if active else "green", 10)
+	button.custom_minimum_size = Vector2(0.0, 38.0)
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.pressed.connect(_on_sort_pressed.bind(key))
+	var content := HBoxContainer.new()
+	content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	content.alignment = BoxContainer.ALIGNMENT_CENTER
+	content.add_theme_constant_override("separation", 5)
+	button.add_child(content)
+	var text_color := UiKit.DARK_TEXT if active else UiKit.TEXT
+	var text := UiKit.label(caption, 10, text_color, true)
+	text.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	content.add_child(text)
+	var arrow := TextureRect.new()
+	arrow.texture = UiKit.arrow_texture(squad_sort_ascending)
+	arrow.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	arrow.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	arrow.custom_minimum_size = Vector2(10.0, 10.0)
+	arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	arrow.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	arrow.modulate = Color(text_color.r, text_color.g, text_color.b, 1.0 if active else 0.0)
+	content.add_child(arrow)
+	UiKit.click_through(content)
+	return button
 
 func _squad_row(player: PlayerData, starter: bool) -> Control:
 	var button := UiKit.make_row_button(40.0)
@@ -711,7 +730,7 @@ func _open_player_sheet(player: PlayerData) -> void:
 	box.add_child(summary)
 	summary.add_child(_summary_block("MEDIA", str(player.overall), UiKit.GOLD, 30))
 	summary.add_child(_summary_block("POTENCIAL", str(player.potential), UiKit.SOFT, 30))
-	summary.add_child(_summary_block("ESTADO", "TITULAR" if starter else "SUPLENTE", Color("7fc98f") if starter else UiKit.MUTED, 14))
+	summary.add_child(_summary_block("ONCE INICIAL", "TITULAR" if starter else "SUPLENTE", Color("7fc98f") if starter else UiKit.MUTED, 14))
 
 	box.add_child(UiKit.label("ATRIBUTOS", 11, UiKit.MUTED, true))
 	box.add_child(_attribute_bar("ATAQUE", player.attack, Color("e58a7a")))

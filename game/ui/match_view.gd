@@ -19,18 +19,22 @@ const KIT_PATTERN := "res://assets/sprites/kit_%d.png"
 const HOME_TINT := Color("e3c063")
 const AWAY_TINT := Color("6f9fd1")
 const FORMATION: Array[Vector2] = [
-	Vector2(0.50, 0.96),
-	Vector2(0.16, 0.80),
-	Vector2(0.38, 0.84),
-	Vector2(0.62, 0.84),
-	Vector2(0.84, 0.80),
-	Vector2(0.16, 0.58),
-	Vector2(0.38, 0.62),
-	Vector2(0.62, 0.62),
-	Vector2(0.84, 0.58),
-	Vector2(0.36, 0.34),
-	Vector2(0.64, 0.34),
+	Vector2(0.50, 0.06),
+	Vector2(0.16, 0.20),
+	Vector2(0.38, 0.20),
+	Vector2(0.62, 0.20),
+	Vector2(0.84, 0.20),
+	Vector2(0.16, 0.40),
+	Vector2(0.38, 0.40),
+	Vector2(0.62, 0.40),
+	Vector2(0.84, 0.40),
+	Vector2(0.36, 0.66),
+	Vector2(0.64, 0.66),
 ]
+const LINE_DEPTH_RANGE := [[0.03, 0.11], [0.16, 0.28], [0.25, 0.64], [0.34, 0.66]]
+const LINE_SHIFT := [0.20, 0.36, 0.40, 0.24]
+const LINE_WIDTH := [0.30, 0.50, 0.45, 0.32]
+const MIN_PLAYER_GAP := 50.0
 
 var _setup: Dictionary
 var _home_club: ClubData
@@ -43,8 +47,10 @@ var _scene: Control
 var _players: Array[Dictionary] = []
 var _ball: Sprite2D
 var _ball_busy: bool = false
-var _carrier: Dictionary = {}
-var _carrier_time: float = 0.0
+var _carrier_index: int = -1
+var _pending_pass_index: int = -1
+var _action_timer: float = 0.0
+var _restart_side: String = "home"
 var _visual_rng := RandomNumberGenerator.new()
 var _action_tween: Tween
 
@@ -171,9 +177,11 @@ func _build() -> void:
 	_build_stats_panel()
 	_build_controls()
 	_build_final_overlay()
-	var start_carrier := 5 if _players.size() > 5 else 0
-	_carrier = _players[start_carrier]
-	_carrier_time = 1.2
+	_carrier_index = 6 if _players.size() > 6 else 0
+	if not _players.is_empty():
+		var carrier_sprite: Sprite2D = _players[_carrier_index]["sprite"]
+		_ball.position = carrier_sprite.position + Vector2(18.0, 24.0)
+	_action_timer = 1.1
 
 func _build_pitch() -> void:
 	var pitch := TextureRect.new()
@@ -198,33 +206,34 @@ func _add_team(club: ClubData, kit: int, side: String) -> void:
 	var texture := load(KIT_PATTERN % kit) as Texture2D
 	var eleven: Array[PlayerData] = club.starting_eleven()
 	for index in range(mini(eleven.size(), FORMATION.size())):
-		var point: Vector2 = FORMATION[index]
-		var ny: float = point.y if side == "home" else 1.0 - point.y
-		var weight := 0.0
-		if index >= 1 and index <= 4:
-			weight = 0.55
-		elif index >= 5 and index <= 8:
-			weight = 0.8
-		elif index >= 9:
-			weight = 0.85
+		var slot: Vector2 = FORMATION[index]
 		var sprite := Sprite2D.new()
 		sprite.texture = texture
 		sprite.hframes = 4
 		sprite.vframes = 2
 		sprite.frame_coords = Vector2i(0, 0)
 		sprite.scale = Vector2(PITCH_SCALE, PITCH_SCALE)
-		sprite.position = _field_point(point.x, ny)
+		sprite.position = _team_point(slot.x, slot.y, side)
 		sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		_scene.add_child(sprite)
 		_players.append({
 			"sprite": sprite,
-			"base": sprite.position,
 			"phase": float(_players.size()) * 0.37,
 			"side": side,
-			"weight": weight,
-			"keeper": index == 0,
+			"line": _line_for_index(index),
+			"lane": slot.x,
+			"depth": slot.y,
 			"busy": false,
 		})
+
+func _line_for_index(index: int) -> int:
+	if index == 0:
+		return 0
+	if index <= 4:
+		return 1
+	if index <= 8:
+		return 2
+	return 3
 
 func _build_ball() -> void:
 	_ball = Sprite2D.new()
@@ -451,84 +460,241 @@ func _field_point(nx: float, ny: float) -> Vector2:
 	var y := PITCH_Y + (FIELD_RECT.position.y + ny * FIELD_RECT.size.y) * PITCH_SCALE
 	return Vector2(x, y)
 
+func _team_point(lane: float, depth: float, side: String) -> Vector2:
+	var ny := (1.0 - depth) if side == "home" else depth
+	return _field_point(lane, ny)
+
+func _carrier_side() -> String:
+	if _carrier_index < 0 or _carrier_index >= _players.size():
+		return ""
+	return str(_players[_carrier_index]["side"])
+
 func _update_players(delta: float) -> void:
-	var flow := _ball.position - Vector2(360.0, PITCH_Y + 450.0)
-	flow.x = clampf(flow.x, -150.0, 150.0)
-	flow.y = clampf(flow.y, -190.0, 190.0)
-	for entry in _players:
+	if _players.is_empty():
+		return
+	var ball_nx := clampf((_ball.position.x / PITCH_SCALE - FIELD_RECT.position.x) / FIELD_RECT.size.x, 0.0, 1.0)
+	var presser := {"home": -1, "away": -1}
+	if not _ball_busy and _pending_pass_index < 0 and _carrier_index >= 0:
+		var defending_side := "away" if _carrier_side() == "home" else "home"
+		presser[defending_side] = _nearest_outfield_index(defending_side, _ball.position)
+	var targets: Array[Vector2] = []
+	targets.resize(_players.size())
+	for index in range(_players.size()):
+		var entry: Dictionary = _players[index]
+		var sprite: Sprite2D = entry["sprite"]
+		if bool(entry["busy"]):
+			targets[index] = sprite.position
+		else:
+			targets[index] = _desired_position(index, ball_nx, presser)
+	targets = _separate_targets(targets)
+	for first in range(_players.size()):
+		var first_entry: Dictionary = _players[first]
+		if bool(first_entry["busy"]):
+			continue
+		var first_sprite: Sprite2D = first_entry["sprite"]
+		for second in range(first + 1, _players.size()):
+			var second_entry: Dictionary = _players[second]
+			if bool(second_entry["busy"]):
+				continue
+			var second_sprite: Sprite2D = second_entry["sprite"]
+			var offset := first_sprite.position - second_sprite.position
+			var distance := offset.length()
+			if distance >= 44.0 or distance < 0.05:
+				continue
+			var push := offset / distance * (44.0 - distance) * 0.6
+			targets[first] += push
+			targets[second] -= push
+	for index in range(_players.size()):
+		var entry: Dictionary = _players[index]
+		targets[index] = targets[index].clamp(Vector2(54.0, 194.0), Vector2(666.0, 934.0))
+		if bool(entry["busy"]) or int(entry["line"]) == 0:
+			continue
+		if str(entry["side"]) == "home":
+			targets[index].y = minf(targets[index].y, 852.0)
+		else:
+			targets[index].y = maxf(targets[index].y, 276.0)
+	for index in range(_players.size()):
+		var entry: Dictionary = _players[index]
 		var sprite: Sprite2D = entry["sprite"]
 		var phase: float = float(entry["phase"])
 		if bool(entry["busy"]):
 			sprite.frame_coords = Vector2i(int(_anim_time * 9.0 + phase * 4.0) % 4, 0)
 			continue
-		sprite.frame_coords = Vector2i(int(_anim_time * 6.0 + phase * 4.0) % 4, 0)
-		var base: Vector2 = entry["base"]
-		var target := base
-		if bool(entry["keeper"]):
-			target = Vector2(clampf(base.x + flow.x * 0.22, 300.0, 420.0), base.y + flow.y * 0.03)
-		else:
-			var weight: float = float(entry["weight"])
-			target = (base + Vector2(flow.x * weight * 0.9, flow.y * weight * 1.15)).clamp(Vector2(70.0, 196.0), Vector2(650.0, 938.0))
+		sprite.frame_coords = Vector2i(int(_anim_time * 7.0 + phase * 4.0) % 4, 0)
+		if _paused:
+			continue
 		var bob := Vector2(0.0, round(sin(_anim_time * 2.6 + phase * 6.0) * 1.5))
-		sprite.position = sprite.position.lerp(target + bob, clampf(delta * 2.4, 0.0, 1.0)).round()
+		var distance := sprite.position.distance_to(targets[index])
+		var speed := 2.6 if distance < 90.0 else 3.8
+		sprite.position = sprite.position.lerp(targets[index] + bob, clampf(delta * speed, 0.0, 1.0)).round()
+
+func _desired_position(index: int, ball_nx: float, presser: Dictionary) -> Vector2:
+	var entry: Dictionary = _players[index]
+	var side := str(entry["side"])
+	var line := int(entry["line"])
+	var lane := float(entry["lane"])
+	var depth := float(entry["depth"])
+	var phase: float = float(entry["phase"])
+	var ball_ny := clampf(((_ball.position.y - PITCH_Y) / PITCH_SCALE - FIELD_RECT.position.y) / FIELD_RECT.size.y, 0.0, 1.0)
+	var ball_depth := (1.0 - ball_ny) if side == "home" else ball_ny
+	var carrier_side := _carrier_side()
+	var attack := 0.0
+	if carrier_side == side:
+		attack = 1.0
+	elif carrier_side != "":
+		attack = -1.0
+	var depth_range: Array = LINE_DEPTH_RANGE[line]
+	var range_min := float(depth_range[0])
+	var range_max := float(depth_range[1])
+	var desired_depth := depth + (ball_depth - 0.42) * float(LINE_SHIFT[line]) + attack * 0.045
+	if index == _carrier_index and attack > 0.0:
+		desired_depth += 0.03
+	var target_x := clampf(lane + (ball_nx - 0.5) * float(LINE_WIDTH[line]), 0.07, 0.93)
+	if line == 0:
+		target_x = clampf(0.5 + (ball_nx - 0.5) * 0.35, 0.40, 0.60)
+		desired_depth += (ball_depth - 0.25) * (0.06 if attack > 0.0 else 0.14)
+	else:
+		target_x += sin(_anim_time * 0.55 + phase * 5.1) * 0.016
+		desired_depth += cos(_anim_time * 0.47 + phase * 3.7) * 0.010
+	var target := _team_point(clampf(target_x, 0.07, 0.93), clampf(desired_depth, range_min, range_max), side)
+	if int(presser.get(side, -1)) == index:
+		var goal_side_offset := 46.0 if side == "home" else -46.0
+		target = (_ball.position + Vector2(-18.0, goal_side_offset)).clamp(Vector2(62.0, 196.0), Vector2(658.0, 932.0))
+	if index == _pending_pass_index:
+		target = target.lerp(_ball.position, 0.4)
+	return target
+
+func _separate_targets(targets: Array[Vector2]) -> Array[Vector2]:
+	var adjusted: Array[Vector2] = []
+	for target in targets:
+		adjusted.append(target)
+	for _iteration in range(3):
+		for first in range(adjusted.size()):
+			for second in range(first + 1, adjusted.size()):
+				var offset := adjusted[first] - adjusted[second]
+				var distance := offset.length()
+				if distance >= MIN_PLAYER_GAP:
+					continue
+				if distance < 0.05:
+					offset = Vector2(1.0, 0.0) if (first + second) % 2 == 0 else Vector2(0.0, 1.0)
+					distance = 1.0
+				var push := offset / distance * (MIN_PLAYER_GAP - distance) * 0.5
+				adjusted[first] += push
+				adjusted[second] -= push
+	for index in range(adjusted.size()):
+		adjusted[index] = adjusted[index].clamp(Vector2(54.0, 194.0), Vector2(666.0, 934.0))
+	return adjusted
 
 func _clear_busy_players() -> void:
 	for entry in _players:
 		entry["busy"] = false
 
-func _nearest_player(from_index: int, to_index: int, point: Vector2) -> Dictionary:
-	var low := clampi(from_index, 0, _players.size() - 1)
-	var high := clampi(to_index, low, _players.size() - 1)
-	var best: Dictionary = _players[low]
-	var best_sprite: Sprite2D = best["sprite"]
-	var best_distance := best_sprite.position.distance_to(point)
-	for index in range(low + 1, high + 1):
-		var entry: Dictionary = _players[index]
-		var sprite: Sprite2D = entry["sprite"]
+func _nearest_index_in_range(low: int, high: int, point: Vector2, exclude: int = -1) -> int:
+	if _players.is_empty():
+		return -1
+	var start := clampi(low, 0, _players.size() - 1)
+	var end := clampi(high, start, _players.size() - 1)
+	var best := -1
+	var best_distance := INF
+	for index in range(start, end + 1):
+		if index == exclude:
+			continue
+		var sprite: Sprite2D = _players[index]["sprite"]
 		var distance := sprite.position.distance_to(point)
 		if distance < best_distance:
-			best = entry
+			best = index
 			best_distance = distance
 	return best
 
-func _update_ball(delta: float) -> void:
-	if _ball_busy or _players.is_empty():
-		return
-	_carrier_time -= delta
-	if _carrier_time <= 0.0:
-		_carrier_time = _visual_rng.randf_range(0.7, 1.3)
-		_carrier = _pick_carrier(_carrier)
-	var carrier_sprite: Sprite2D = _carrier["sprite"]
-	var target := carrier_sprite.position + Vector2(20.0, 26.0)
-	_ball.position = _ball.position.lerp(target, clampf(delta * 7.5, 0.0, 1.0)).round()
-
-func _pick_carrier(current: Dictionary) -> Dictionary:
-	if _players.is_empty() or current.is_empty():
-		return _players[0] if not _players.is_empty() else {}
-	var current_sprite: Sprite2D = current["sprite"]
-	var current_side := str(current.get("side", "home"))
-	var side := current_side
-	if _visual_rng.randf() < 0.28:
-		side = "away" if current_side == "home" else "home"
+func _nearest_outfield_index(side: String, point: Vector2) -> int:
+	if _players.size() < 22:
+		return -1
 	var offset := 0 if side == "home" else 11
-	if offset >= _players.size():
-		return _players[0]
-	var upper := mini(offset + 10, _players.size() - 1)
-	if upper <= offset:
-		return _players[0]
-	var candidates: Array[Dictionary] = []
-	for index in range(offset + 1, upper + 1):
-		var entry: Dictionary = _players[index]
-		var sprite: Sprite2D = entry["sprite"]
-		var distance := sprite.position.distance_to(current_sprite.position)
-		if side == current_side and (distance < 70.0 or distance > 340.0):
+	return _nearest_index_in_range(offset + 1, offset + 10, point)
+
+func _update_ball(delta: float) -> void:
+	if _ball_busy or _players.is_empty() or _carrier_index < 0:
+		return
+	if _pending_pass_index >= 0:
+		return
+	_action_timer -= delta
+	if _action_timer <= 0.0:
+		_pass_ball()
+		return
+	var carrier_sprite: Sprite2D = _players[_carrier_index]["sprite"]
+	var target := carrier_sprite.position + Vector2(18.0, 24.0)
+	_ball.position = _ball.position.lerp(target, clampf(delta * 9.0, 0.0, 1.0)).round()
+
+func _pass_ball() -> void:
+	if _players.is_empty() or _carrier_index < 0:
+		return
+	var side := _carrier_side()
+	var from_sprite: Sprite2D = _players[_carrier_index]["sprite"]
+	var from_point := from_sprite.position
+	var target_index := -1
+	if _visual_rng.randf() < 0.2:
+		var opponent := "away" if side == "home" else "home"
+		var opponent_index := _nearest_outfield_index(opponent, from_point)
+		if opponent_index >= 0:
+			var opponent_sprite: Sprite2D = _players[opponent_index]["sprite"]
+			if opponent_sprite.position.distance_to(from_point) <= 300.0:
+				target_index = opponent_index
+	if target_index < 0:
+		target_index = _choose_pass_target(side)
+	if target_index < 0:
+		_action_timer = 0.45
+		return
+	var target_sprite: Sprite2D = _players[target_index]["sprite"]
+	var target_point: Vector2 = target_sprite.position + Vector2(18.0, 24.0)
+	var duration := clampf(from_point.distance_to(target_point) / 900.0, 0.16, 0.34)
+	_pending_pass_index = target_index
+	_ball_busy = true
+	if _action_tween != null and _action_tween.is_valid():
+		_action_tween.kill()
+	_action_tween = create_tween()
+	_action_tween.tween_property(_ball, "position", target_point, duration).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_action_tween.tween_callback(_complete_pass)
+
+func _complete_pass() -> void:
+	if _pending_pass_index < 0 or _pending_pass_index >= _players.size():
+		_pending_pass_index = -1
+		_ball_busy = false
+		return
+	_carrier_index = _pending_pass_index
+	_pending_pass_index = -1
+	_ball_busy = false
+	_action_timer = _visual_rng.randf_range(0.35, 0.85)
+
+func _choose_pass_target(side: String) -> int:
+	if _carrier_index < 0 or _carrier_index >= _players.size():
+		return -1
+	var from_sprite: Sprite2D = _players[_carrier_index]["sprite"]
+	var from_point := from_sprite.position
+	var forward := -1.0 if side == "home" else 1.0
+	var candidates: Array = []
+	for index in range(_players.size()):
+		if index == _carrier_index:
 			continue
-		candidates.append(entry)
+		var entry: Dictionary = _players[index]
+		if str(entry["side"]) != side or bool(entry["busy"]):
+			continue
+		var sprite: Sprite2D = entry["sprite"]
+		var offset := sprite.position - from_point
+		var distance := offset.length()
+		var minimum := 85.0 if int(entry["line"]) > 0 else 150.0
+		if distance < minimum or distance > 360.0:
+			continue
+		var score := offset.y * forward * 1.3 - absf(distance - 190.0) * 0.55 + float(_visual_rng.randi_range(-40, 40))
+		if int(entry["line"]) == 0:
+			score -= 180.0
+		candidates.append({"index": index, "score": score})
 	if candidates.is_empty():
-		var fallback_index := clampi(offset + _visual_rng.randi_range(1, 10), offset + 1, upper)
-		var fallback_entry: Dictionary = _players[fallback_index]
-		return fallback_entry
-	return candidates[_visual_rng.randi_range(0, candidates.size() - 1)]
+		return -1
+	candidates.sort_custom(_higher_score)
+	return int((candidates[0] as Dictionary)["index"])
+
+func _higher_score(a: Dictionary, b: Dictionary) -> bool:
+	return float(a["score"]) > float(b["score"])
 
 func _process_chances() -> void:
 	var chances: Array = _result.chances
@@ -560,6 +726,7 @@ func _trigger_chance(chance: Dictionary) -> void:
 			_live_goals[1] += 1
 	_update_scoreboard()
 	_refresh_live_stats()
+	_restart_side = "away" if side == "home" else "home"
 	_play_chance_animation(side, outcome)
 	var scorer := player_name if player_name != "" else team.name
 	var minute_text := "%d'" % minute
@@ -585,65 +752,89 @@ func _trigger_chance(chance: Dictionary) -> void:
 func _play_chance_animation(side: String, outcome: String) -> void:
 	if _action_tween != null and _action_tween.is_valid():
 		_action_tween.kill()
+	_pending_pass_index = -1
 	if _players.is_empty():
 		return
 	_clear_busy_players()
+	_ball_busy = true
 	var attacking_home := side == "home"
 	var attack_offset := 0 if attacking_home else mini(11, _players.size() - 1)
 	var defense_offset := mini(11, _players.size() - 1) if attacking_home else 0
-	var shot_x := clampf(360.0 + float(_visual_rng.randi_range(-70, 70)), 180.0, 540.0)
-	var shot_y := 250.0 if attacking_home else 878.0
-	var goal_y := 144.0 if attacking_home else 984.0
-	var shooter_entry := _nearest_player(attack_offset + 9, attack_offset + 10, Vector2(shot_x, shot_y))
-	var support_entry := _nearest_player(attack_offset + 5, attack_offset + 8, Vector2(shot_x, shot_y))
-	var chaser_entry := _nearest_player(defense_offset + 1, defense_offset + 4, Vector2(shot_x, shot_y))
-	var keeper_entry := _nearest_player(defense_offset, defense_offset, Vector2(shot_x, goal_y))
+	var goal_y := 152.0 if attacking_home else 976.0
+	var shot_x := clampf(360.0 + float(_visual_rng.randi_range(-105, 105)), 215.0, 505.0)
+	var shot_distance := float(_visual_rng.randi_range(330, 400))
+	var shot_y := shot_distance if attacking_home else 1128.0 - shot_distance
+	var shot_spot := Vector2(shot_x, shot_y + 30.0)
+	var shooter_index := _nearest_index_in_range(attack_offset + 5, attack_offset + 10, shot_spot)
+	var assister_index := _nearest_index_in_range(attack_offset + 5, attack_offset + 8, shot_spot, shooter_index)
+	if assister_index < 0:
+		assister_index = _nearest_index_in_range(attack_offset + 5, attack_offset + 10, shot_spot, shooter_index)
+	var chaser_index := _nearest_index_in_range(defense_offset + 1, defense_offset + 4, shot_spot)
+	var keeper_index := defense_offset
+	if shooter_index < 0 or assister_index < 0 or chaser_index < 0:
+		return
+	var shooter_entry: Dictionary = _players[shooter_index]
+	var assister_entry: Dictionary = _players[assister_index]
+	var chaser_entry: Dictionary = _players[chaser_index]
+	var keeper_entry: Dictionary = _players[keeper_index]
 	var shooter_sprite: Sprite2D = shooter_entry["sprite"]
-	var support_sprite: Sprite2D = support_entry["sprite"]
+	var assister_sprite: Sprite2D = assister_entry["sprite"]
 	var chaser_sprite: Sprite2D = chaser_entry["sprite"]
 	var keeper_sprite: Sprite2D = keeper_entry["sprite"]
-	var support_side := -1.0 if shot_x > 360.0 else 1.0
-	var support_target := Vector2(clampf(shot_x + support_side * 86.0, 120.0, 600.0), shot_y + (66.0 if attacking_home else -66.0))
-	var chaser_target := Vector2(clampf(shot_x + float(_visual_rng.randi_range(-24, 24)), 120.0, 600.0), shot_y + (-52.0 if attacking_home else 52.0))
+	var assist_side := -1.0 if shot_x > 360.0 else 1.0
+	var assist_spot := Vector2(clampf(shot_x + assist_side * 92.0, 120.0, 600.0), shot_y + (86.0 if attacking_home else -86.0))
+	var chaser_side := 1.0 if shot_x > 360.0 else -1.0
+	var chaser_y := shot_spot.y + (-50.0 if attacking_home else 50.0)
+	if attacking_home:
+		chaser_y = maxf(chaser_y, 288.0)
+	else:
+		chaser_y = minf(chaser_y, 840.0)
+	var chaser_spot := Vector2(clampf(shot_x + chaser_side * 34.0, 90.0, 630.0), chaser_y)
 	shooter_entry["busy"] = true
-	support_entry["busy"] = true
+	assister_entry["busy"] = true
 	chaser_entry["busy"] = true
-	_ball_busy = true
 	_action_tween = create_tween()
-	_action_tween.tween_property(shooter_sprite, "position", Vector2(shot_x, shot_y + 30.0), 0.26).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_action_tween.tween_property(assister_sprite, "position", assist_spot, 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_action_tween.parallel().tween_property(shooter_sprite, "position", shot_spot, 0.24).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_action_tween.parallel().tween_property(chaser_sprite, "position", chaser_spot, 0.24).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	_action_tween.parallel().tween_property(_ball, "position", Vector2(shot_x, shot_y), 0.26).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	_action_tween.parallel().tween_property(support_sprite, "position", support_target, 0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	_action_tween.parallel().tween_property(chaser_sprite, "position", chaser_target, 0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	match outcome:
 		"goal":
-			var net_x := clampf(360.0 + float(_visual_rng.randi_range(-26, 26)), 300.0, 420.0)
-			_action_tween.tween_property(_ball, "position", Vector2(net_x, goal_y), 0.14)
-			_action_tween.tween_property(shooter_sprite, "position:y", shot_y + 10.0, 0.1).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-			_action_tween.tween_property(shooter_sprite, "position:y", shot_y + 30.0, 0.1).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-			_action_tween.tween_property(shooter_sprite, "position:y", shot_y + 10.0, 0.1).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-			_action_tween.tween_property(shooter_sprite, "position:y", shot_y + 30.0, 0.1).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+			var net_x := clampf(360.0 + float(_visual_rng.randi_range(-26, 26)), 310.0, 410.0)
+			_action_tween.tween_property(_ball, "position", Vector2(net_x, goal_y), 0.14).set_trans(Tween.TRANS_LINEAR)
+			_action_tween.tween_property(shooter_sprite, "position:y", shot_spot.y - 18.0, 0.09).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+			_action_tween.tween_property(shooter_sprite, "position:y", shot_spot.y, 0.09).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+			_action_tween.tween_property(shooter_sprite, "position:y", shot_spot.y - 18.0, 0.09).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+			_action_tween.tween_property(shooter_sprite, "position:y", shot_spot.y, 0.09).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 		"save":
 			keeper_entry["busy"] = true
-			var dive_x := clampf(shot_x, 305.0, 415.0)
+			var dive_x := clampf(shot_x, 304.0, 416.0)
 			var keeper_y := keeper_sprite.position.y
-			var ball_y := keeper_y + (12.0 if attacking_home else -12.0)
+			var ball_y := keeper_y + (14.0 if attacking_home else -14.0)
 			_action_tween.tween_property(keeper_sprite, "position", Vector2(dive_x, keeper_y), 0.12).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 			_action_tween.parallel().tween_property(_ball, "position", Vector2(dive_x, ball_y), 0.12)
 		"block":
-			var block_ball := chaser_target + Vector2(0.0, 8.0 if attacking_home else -8.0)
-			_action_tween.tween_property(_ball, "position", block_ball, 0.12)
+			var block_ball := chaser_spot + Vector2(0.0, 8.0 if attacking_home else -8.0)
+			_action_tween.tween_property(_ball, "position", block_ball, 0.10)
 		_:
-			var wide_x := clampf(shot_x + float(_visual_rng.randi_range(-120, 120)), 90.0, 630.0)
-			var wide_y := 122.0 if attacking_home else 1004.0
+			var wide_x := clampf(shot_x + float(_visual_rng.randi_range(-90, 90)), 80.0, 640.0)
+			var wide_y := 126.0 if attacking_home else 1002.0
 			_action_tween.tween_property(_ball, "position", Vector2(wide_x, wide_y), 0.12)
 
 func _on_freeze_end() -> void:
 	_freeze_timer = 0.0
 	if _action_tween != null and _action_tween.is_valid():
 		_action_tween.kill()
+	_pending_pass_index = -1
 	_clear_busy_players()
 	_ball_busy = false
 	_banner.visible = false
+	if _players.size() >= 22:
+		var offset := 0 if _restart_side == "home" else 11
+		_carrier_index = offset + 6
+		var carrier_sprite: Sprite2D = _players[_carrier_index]["sprite"]
+		_ball.position = carrier_sprite.position + Vector2(18.0, 24.0)
+		_action_timer = 0.9
 	if _paused:
 		_set_banner("PAUSA", "Partido detenido")
 
@@ -724,6 +915,7 @@ func _finish() -> void:
 	_freeze_timer = 0.0
 	if _action_tween != null and _action_tween.is_valid():
 		_action_tween.kill()
+	_pending_pass_index = -1
 	_clear_busy_players()
 	_ball_busy = false
 	_banner.visible = false

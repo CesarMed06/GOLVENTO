@@ -25,7 +25,8 @@
 - game/database_packs: import, validation, versioning.
 - game/stories: scenarios, campaigns, difficulty rating.
 - game/staff: employees, delegation, automation.
-- tools: offline art generation script (not part of the game runtime).
+- tools: offline art and sound generation scripts and the single-file snapshot export
+  (not part of the game runtime).
 
 ## Data model (high level)
 
@@ -52,16 +53,27 @@
   open a detail view are built with flat button rows and share the tick sound.
 - Old saves stay compatible: missing roles fall back to the line position and missing
   form starts empty.
-- MatchView motion is visual only: every sprite faces the camera, the formation
-  flows toward the ball, the ball is passed between nearby teammates with occasional
-  turnovers, and each chance animates a shooter, a support runner, a defender and
-  the keeper. Outcomes come from the engine's chance list, never from the visuals.
+- MatchView motion is visual only: every sprite faces the camera. Each team plays a
+  4-4-2 defined by lane and depth from its own goal, with a depth range and a width
+  per line (keeper, defense, midfield, attack). Lines shift toward the ball, widen
+  with possession and narrow without it; the nearest outfielder presses the carrier
+  from the goal side; the other players hold a compact block. Pairwise separation on
+  targets and on current sprites keeps players spaced, and outfielders are clamped
+  outside their own six-yard box. The ball is carried at the carrier's feet and
+  passed with a real flight to a teammate ahead (with a chance of a turnover to the
+  nearest opponent); passes never change the engine result. Each chance animates an
+  assister, a shooter, a defender and the keeper (goal, save, block or miss), then
+  play restarts from a central midfielder of the team that conceded. Outcomes come
+  from the engine's chance list, never from the visuals.
 - Audio: Sfx keeps a small pool of AudioStreamPlayers on the scene root and plays
   generated WAV effects (click, whistle, kick, save, miss, goal) from assets/audio/sfx.
 - Desktop window: viewport is 720x1280 with a 506x900 window override; F11, Esc or
   the PANTALLA button toggle fullscreen and persist the choice through GameSettings.
   HomeView and MenuView keep a 684 px page centered on wide screens; MatchView
   centers its 720x1280 scene.
+- Single-file snapshot: tools/make_snapshot.py writes GOLVENTO_REPOMIX.md next to the
+  project folder (outside the repo) with the tree and every text file for external
+  review; binaries are listed by name only and private notes are excluded.
 - Flow: the game opens on MenuView. It lists three career slots from
   user://careers/career_N.json; a legacy user://golvento_save.json is moved into slot 1
   on launch. Creating a career rolls one seed, previews the 24 clubs and builds the

@@ -10,13 +10,17 @@ players. The main menu shows three career slots (start a career at any of the 24
 clubs, continue or delete a slot) and persistent settings (sound on/off, fullscreen).
 An older single save is moved into slot 1 on first launch. The home screen shows the
 club card, the next fixture, a BeSoccer-style standings table (points, W/D/L, goals,
-goal difference, last-five form badges and promotion, Europe, playoff and relegation
-zones with a legend), a squad list with Spanish positions (POR, DFC, LD, LI, MCD, MC,
-MCO, MD, MI, DC, ED, EI), sorted by overall by default and also by position, age,
-attack, defense or name, with a player sheet, plus matchday results with crests and a
-per-match detail view with scorers and stats. The live pixel match plays the engine's
-chances on a pixel pitch with 22 players, passing and team movement, animated
-finishes, xG, live stats, sound effects and a full-time summary.
+goal difference, last-five form badges and zone colours with a legend: champion,
+Europe and relegation in the first division; direct promotion, playoffs and relegation
+in the second), a squad list with Spanish positions (POR, DFC, LD, LI, MCD, MC, MCO,
+MD, MI, DC, ED, EI), sorted by overall by default and also by position, age, attack,
+defense or name, with sort chips that show a pixel arrow for the active direction, a
+player sheet with the ONCE INICIAL status (TITULAR or SUPLENTE, from the best eleven
+by overall in a 1-4-4-2), plus matchday results with crests and a per-match detail
+view with scorers and stats. The live pixel match plays the engine's chances on a
+pixel pitch with 22 players in team lines, real pass flights and turnovers, one
+presser on the ball, a keeper that stays on his line, animated finishes, a midfield
+restart after every chance, xG, live stats, sound effects and a full-time summary.
 
 Next: lineups, formations, tactics and substitutions; match events (cards, offsides,
 injuries) and a more realistic live match; transfers, finances, cups and Football
@@ -37,7 +41,7 @@ Packs.
 ```
 game/          # gameplay modules (match engine, clubs, competitions, core, ui)
 assets/        # sprites, kits, crests, UI tiles, pitch, fonts
-tools/         # art and sound generators
+tools/         # art and sound generators, snapshot export
 tests/         # automated tests
 docs/          # design, architecture, roadmap, test plan
 ```
@@ -72,6 +76,17 @@ godot --headless --path . -s tests/run_tests.gd
 flow, full season, squad roles, standings zones and form, save/load (including old
 saves), determinism, club choice, career slots and migration, settings round-trip and
 squad sorting.
+
+## Snapshot for review
+
+```
+python tools/make_snapshot.py
+```
+
+Writes `GOLVENTO_REPOMIX.md` next to the project folder (outside the repo): the
+repository tree and every text file in one Markdown document for external review.
+Binary assets are listed by name only and private notes are excluded. Run it after
+every change.
 
 ## License
 

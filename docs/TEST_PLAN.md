@@ -60,3 +60,11 @@ Performance:
 
 Each block includes a manual checklist in its handover. Device testing on the user's
 Android phone is required before release.
+
+Visual live match checks (done with a temporary offscreen render harness, then removed):
+- Start formation shows two clear 4-4-2 blocks with the keepers on their lines.
+- During play the ball stays at the carrier's feet, passes fly to a teammate and
+  players hold spacing; no outfield player enters the six-yard box.
+- Goal, save, miss and block animate the assister, shooter, defender and keeper.
+- After each chance play restarts from a central midfielder of the team that conceded.
+- Scoreboard, ticker, stats, speed buttons and full-time overlay stay in sync.

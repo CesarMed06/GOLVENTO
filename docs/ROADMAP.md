@@ -30,6 +30,14 @@ desktop window 506x900); squad with MEDIA first, default sort by overall and ext
 sorting by attack and defense.
 Still to do: lineups, formations, tactical instructions, substitutions, match events
 (cards, offsides, injuries, fouls), a more realistic live match.
+Third pass (done): standings legend with ASCENSO DIRECTO and PLAYOFFS in division two;
+sort chips with a pixel arrow for the active direction and no clipped labels; player
+sheet status renamed to ONCE INICIAL (best eleven by overall in 1-4-4-2); live match
+movement reworked: team lines by lane and depth, ball-driven shifting, one presser
+on the carrier, pairwise spacing so players do not pile up, outfielders kept out of
+the six-yard box, real pass flights with turnovers, keeper on his line, chance
+animation with assister, shooter, defender and keeper, midfield restart after each
+chance; single-file snapshot generator for external review (tools/make_snapshot.py).
 Acceptance: tactics change match outcomes; subs work mid-match; manager loop playable
 for a season.
 

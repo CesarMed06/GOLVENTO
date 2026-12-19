@@ -103,6 +103,24 @@ static func style_button(button: Button, variant: String = "green") -> void:
 		button.add_theme_color_override("font_focus_color", TEXT)
 		button.add_theme_color_override("font_disabled_color", Color("7d9182"))
 
+static var _arrow_textures: Dictionary = {}
+
+static func arrow_texture(up: bool = true) -> Texture2D:
+	var key := "up" if up else "down"
+	if _arrow_textures.has(key):
+		return _arrow_textures[key] as Texture2D
+	var rows := ["00100", "01110", "11111", "00100", "00100"] if up else ["00100", "00100", "11111", "01110", "00100"]
+	var image := Image.create(5, 5, false, Image.FORMAT_RGBA8)
+	image.fill(Color(1.0, 1.0, 1.0, 0.0))
+	for y in range(rows.size()):
+		var row: String = rows[y]
+		for x in range(row.length()):
+			if row[x] == "1":
+				image.set_pixel(x, y, Color.WHITE)
+	var texture := ImageTexture.create_from_image(image)
+	_arrow_textures[key] = texture
+	return texture
+
 static func crest_texture(club_id: int) -> Texture2D:
 	return load(CREST_PATTERN % clampi(club_id, 1, 24)) as Texture2D
 

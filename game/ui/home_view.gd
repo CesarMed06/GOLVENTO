@@ -3,6 +3,7 @@ extends Control
 
 signal play_match_requested
 signal state_reloaded(new_state: GameState)
+signal fullscreen_requested
 
 const SAVE_PATH := "user://golvento_save.json"
 const TAB_NAMES := ["CLASIFICACION", "PLANTILLA", "RESULTADOS"]
@@ -46,9 +47,14 @@ func _build() -> void:
 	margin.add_theme_constant_override("margin_bottom", 8)
 	add_child(margin)
 
+	var row := HBoxContainer.new()
+	margin.add_child(row)
+	row.add_child(UiKit.spacer(true, false))
 	var page := VBoxContainer.new()
+	page.custom_minimum_size = Vector2(684.0, 0.0)
 	page.add_theme_constant_override("separation", 8)
-	margin.add_child(page)
+	row.add_child(page)
+	row.add_child(UiKit.spacer(true, false))
 	page.add_child(_build_header())
 	page.add_child(_build_club_card())
 
@@ -84,6 +90,12 @@ func _build_header() -> Control:
 	titles.add_child(UiKit.label("GOLVENTO", 34, UiKit.GOLD, true))
 	titles.add_child(UiKit.label("Football without limits", 15, UiKit.MUTED))
 	header.add_child(titles)
+	header.add_child(UiKit.spacer(true, false))
+	var screen_button := UiKit.make_button("PANTALLA", "green", 9)
+	screen_button.custom_minimum_size = Vector2(104.0, 34.0)
+	screen_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	screen_button.pressed.connect(_on_fullscreen_pressed)
+	header.add_child(screen_button)
 	return header
 
 func _build_club_card() -> Control:
@@ -404,6 +416,9 @@ func _on_tab_pressed(index: int) -> void:
 	active_tab = index
 	_style_tabs()
 	_populate_content()
+
+func _on_fullscreen_pressed() -> void:
+	fullscreen_requested.emit()
 
 func _on_play_pressed() -> void:
 	if state.is_season_finished():

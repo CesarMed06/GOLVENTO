@@ -13,10 +13,31 @@ func _ready() -> void:
 		state = GameState.create_new(randi())
 	_show_home("")
 
+func _unhandled_input(event: InputEvent) -> void:
+	var key := event as InputEventKey
+	if key == null or not key.pressed or key.echo:
+		return
+	if key.keycode == KEY_F11:
+		_toggle_fullscreen()
+	elif key.keycode == KEY_ESCAPE and _is_fullscreen():
+		_toggle_fullscreen()
+
+func _is_fullscreen() -> bool:
+	var mode := get_window().mode
+	return mode == Window.MODE_FULLSCREEN or mode == Window.MODE_EXCLUSIVE_FULLSCREEN
+
+func _toggle_fullscreen() -> void:
+	var window := get_window()
+	if _is_fullscreen():
+		window.mode = Window.MODE_WINDOWED
+	else:
+		window.mode = Window.MODE_FULLSCREEN
+
 func _show_home(message: String) -> void:
 	var home := HomeView.new(state, message)
 	home.play_match_requested.connect(_on_play_match_requested)
 	home.state_reloaded.connect(_on_state_reloaded)
+	home.fullscreen_requested.connect(_toggle_fullscreen)
 	_swap_view(home)
 
 func _on_state_reloaded(new_state: GameState) -> void:

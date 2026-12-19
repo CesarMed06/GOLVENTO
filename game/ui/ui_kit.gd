@@ -58,6 +58,7 @@ static func make_button(text: String, variant: String = "green", font_size: int 
 	button.add_theme_font_override("font", HEADING_FONT if heading else BODY_FONT)
 	button.add_theme_font_size_override("font_size", font_size)
 	style_button(button, variant)
+	button.pressed.connect(func() -> void: Sfx.play("click"))
 	return button
 
 static func style_button(button: Button, variant: String = "green") -> void:

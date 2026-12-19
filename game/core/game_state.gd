@@ -43,10 +43,43 @@ func get_next_player_fixture() -> Dictionary:
 	return {}
 
 func play_next_matchday() -> Array:
+	return _simulate_matchday(-1, null)
+
+func prepare_player_match() -> Dictionary:
+	var league := get_player_league()
+	if league == null or league.is_finished():
+		return {}
+	var fixture := get_next_player_fixture()
+	if fixture.is_empty():
+		return {}
+	var rng := _matchday_rng()
+	for current_league in leagues:
+		for entry in current_league.calendar[current_league.matchday]:
+			var home := current_league.get_club(int(entry["home"]))
+			var away := current_league.get_club(int(entry["away"]))
+			var result := MatchSimulator.simulate(home, away, rng)
+			if current_league == league and (home.id == player_club_id or away.id == player_club_id):
+				return {
+					"home": home,
+					"away": away,
+					"result": result,
+					"matchday": league.matchday,
+					"division": league.division,
+					"league_name": league.division_name(),
+				}
+	return {}
+
+func complete_player_match(result: MatchResult) -> Array:
+	var league := get_player_league()
+	if result == null or league == null or league.is_finished():
+		return []
+	return _simulate_matchday(player_club_id, result)
+
+func _simulate_matchday(override_club_id: int, override_result: MatchResult) -> Array:
 	var results: Array = []
 	var rng := _matchday_rng()
 	for league in leagues:
-		results.append_array(league.simulate_matchday(rng))
+		results.append_array(league.simulate_matchday(rng, override_club_id, override_result))
 	last_results = results
 	return results
 

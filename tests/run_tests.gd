@@ -9,6 +9,7 @@ func _init() -> void:
 	_test_world_generation()
 	_test_calendar()
 	_test_match_simulation()
+	_test_live_match_flow()
 	_test_full_season()
 	_test_save_load()
 	_test_determinism()
@@ -91,22 +92,129 @@ func _test_match_simulation() -> void:
 	var goals := 0
 	var max_goals := 0
 	var events_ok := true
+	var stats_ok := true
+	var chances_ok := true
+	var possession_ok := true
+	var xg_ok := true
 	for _match in range(500):
 		var result := MatchSimulator.simulate(home, away, rng)
 		goals += result.home_goals + result.away_goals
 		max_goals = max(max_goals, result.home_goals + result.away_goals)
 		if result.events.size() != result.home_goals + result.away_goals:
 			events_ok = false
+		var home_stats: Dictionary = result.stats["home"]
+		var away_stats: Dictionary = result.stats["away"]
+		for side_stats in [home_stats, away_stats]:
+			var stats: Dictionary = side_stats
+			if int(stats["shots"]) < int(stats["on_target"]) or int(stats["on_target"]) < int(stats["goals"]):
+				stats_ok = false
+			if float(stats["xg"]) <= 0.0:
+				stats_ok = false
+		if int(home_stats["goals"]) != result.home_goals or int(away_stats["goals"]) != result.away_goals:
+			stats_ok = false
+		var home_possession := int(home_stats["possession"])
+		if home_possession < 32 or home_possession > 68 or home_possession + int(away_stats["possession"]) != 100:
+			possession_ok = false
+		var home_chance_shots := 0
+		var away_chance_shots := 0
+		var home_xg := 0.0
+		var away_xg := 0.0
 		var previous_minute := 0
-		for event in result.events:
-			var minute := int(event["minute"])
+		for chance in result.chances:
+			var entry: Dictionary = chance
+			var minute := int(entry["minute"])
 			if minute < 1 or minute > 90 or minute < previous_minute:
-				events_ok = false
+				chances_ok = false
 			previous_minute = minute
+			var outcome := str(entry["outcome"])
+			if outcome != "goal" and outcome != "save" and outcome != "block" and outcome != "miss":
+				chances_ok = false
+			if float(entry["xg"]) <= 0.0:
+				chances_ok = false
+			if str(entry["side"]) == "home":
+				home_chance_shots += 1
+				home_xg += float(entry["xg"])
+			else:
+				away_chance_shots += 1
+				away_xg += float(entry["xg"])
+		if home_chance_shots != int(home_stats["shots"]) or away_chance_shots != int(away_stats["shots"]):
+			chances_ok = false
+		if absf(home_xg - float(home_stats["xg"])) > 0.06 or absf(away_xg - float(away_stats["xg"])) > 0.06:
+			xg_ok = false
+		var previous_event_minute := 0
+		for event in result.events:
+			var event_entry: Dictionary = event
+			var minute := int(event_entry["minute"])
+			if minute < 1 or minute > 90 or minute < previous_event_minute:
+				events_ok = false
+			previous_event_minute = minute
 	var average := float(goals) / 500.0
 	_check(average > 1.6 and average < 3.6, "average goals per match are plausible (%.2f)" % average)
 	_check(max_goals <= 10, "no absurd scorelines")
 	_check(events_ok, "goal events match the score and minutes are valid")
+	_check(stats_ok, "shots, shots on target and goals are ordered and match the score")
+	_check(chances_ok, "chances match the shot count and have valid outcomes")
+	_check(possession_ok, "possession stays between 32 and 68 and adds up to 100")
+	_check(xg_ok, "xG totals match the chances")
+
+func _test_live_match_flow() -> void:
+	print("\n[live match flow]")
+	var direct := GameState.create_new(1007)
+	var live := GameState.create_new(1007)
+	var untouched := true
+	var guard := 0
+	while not direct.is_season_finished() and guard < 30:
+		var direct_league := direct.get_player_league()
+		var before_matchday := direct_league.matchday
+		var before_results := direct.last_results.size()
+		var before_points := int(direct_league.standings[direct.player_club_id]["points"])
+		var setup := live.prepare_player_match()
+		if setup.is_empty():
+			untouched = false
+			break
+		var live_league := live.get_player_league()
+		if live_league.matchday != before_matchday:
+			untouched = false
+		if live.last_results.size() != before_results:
+			untouched = false
+		if int(live_league.standings[live.player_club_id]["points"]) != before_points:
+			untouched = false
+		var result: MatchResult = setup["result"]
+		if result.chances.size() != int(result.stats["home"]["shots"]) + int(result.stats["away"]["shots"]):
+			untouched = false
+		live.complete_player_match(result)
+		direct.play_next_matchday()
+		guard += 1
+	_check(untouched, "preparing a live match does not change the state")
+	var same := true
+	for index in range(direct.leagues.size()):
+		var table_a := direct.leagues[index].standings_table()
+		var table_b := live.leagues[index].standings_table()
+		for row_index in range(table_a.size()):
+			var row_a: Dictionary = table_a[row_index]
+			var row_b: Dictionary = table_b[row_index]
+			if int(row_a["points"]) != int(row_b["points"]):
+				same = false
+			if int(row_a["gf"]) != int(row_b["gf"]):
+				same = false
+			if int(row_a["ga"]) != int(row_b["ga"]) or int(row_a["played"]) != int(row_b["played"]):
+				same = false
+			if str(row_a["club_name"]) != str(row_b["club_name"]):
+				same = false
+	_check(same, "live match flow produces the same tables as direct simulation")
+	_check(direct.get_player_league().matchday == 22 and live.get_player_league().matchday == 22, "both flows complete all matchdays")
+	var results_ok := live.last_results.size() == direct.last_results.size()
+	if results_ok:
+		for index in range(direct.last_results.size()):
+			var entry_a: Dictionary = direct.last_results[index]
+			var entry_b: Dictionary = live.last_results[index]
+			if int(entry_a["home_goals"]) != int(entry_b["home_goals"]) or int(entry_a["away_goals"]) != int(entry_b["away_goals"]):
+				results_ok = false
+			if str(entry_a["home"]) != str(entry_b["home"]) or str(entry_a["away"]) != str(entry_b["away"]):
+				results_ok = false
+			if not entry_b.has("chances") or not entry_b.has("stats"):
+				results_ok = false
+	_check(results_ok, "matchday results match and keep chances and stats")
 
 func _test_full_season() -> void:
 	print("\n[full season]")

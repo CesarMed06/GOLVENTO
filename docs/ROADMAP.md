@@ -10,37 +10,37 @@ Acceptance: docs reviewed and consistent; repo builds (empty project opens in Go
 
 ## Block 1 - Playable prototype (done)
 1 country, 2 divisions of 12 clubs, 504 players, calendar, standings, simulated matches,
-save/load. Headless suite: 35 checks, including a full season.
+save/load.
 
-## Block 2 - Match engine (next)
-Attributes, positions, tactics, passing, shooting, defending, goals, stats, xG.
-Acceptance: thousands of simulated matches; tactics affect outcomes; stats coherent.
+## Block 2 - Pixel matchday (done)
+Chance-based match engine (shots, xG, goals, events, possession, stats), pixel UI kit,
+club crests and kits, home screen with standings, squad and results, live match view
+with 22 players, clock, scoreboard, ticker, live stats, pause/speed/skip and a
+full-time summary. Headless suite: 43 checks.
 
-## Block 3 - Pixel art representation
-Pitch, 22 players, animations, live match, substitutions, events, replays.
-Acceptance: live match runs at stable fps on target device; subs/tactics work mid-match.
+## Block 3 - Manager basics (next)
+Lineups, formations, roles, tactical instructions, substitutions, player attributes
+visible in the match, squad management.
+Acceptance: tactics change match outcomes; subs work mid-match; manager loop playable
+for a season.
 
-## Block 4 - Manager
-Squads, tactics UI, lineups, training, injuries, careers, board objectives.
-Acceptance: full manager loop playable for a season.
-
-## Block 5 - Market and AI
+## Block 4 - Market and AI
 Transfers, contracts, salaries, negotiations, autonomous rival clubs.
 Acceptance: market behaves realistically over multiple seasons; no exploits.
 
-## Block 6 - Economy and development
+## Block 5 - Economy and development
 Finances, youth academy, scouting, injuries, player evolution over decades.
 Acceptance: 30+ season careers remain stable and interesting.
 
-## Block 7 - Football world
+## Block 6 - Football world
 More countries/divisions, cups, promotions, international competitions.
 Acceptance: multi-country world simulates correctly.
 
-## Block 8 - Football Packs
+## Block 7 - Football Packs
 Importer, editor, versioning, local sharing.
 Acceptance: a pack created externally loads and plays correctly.
 
-## Block 9 - Polish and publish
+## Block 8 - Polish and publish
 Mobile UI, optimization, tests, ads, IAP, Android export.
 Acceptance: exported APK installs and runs on device; store requirements met.
 

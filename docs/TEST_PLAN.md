@@ -13,6 +13,16 @@ Match engine:
 - Average goals per match within plausible range.
 - Tactics measurably affect outcomes.
 - Stats (possession, shots, xG) coherent with events.
+- Shots >= shots on target >= goals; goals match the score.
+- Chance list matches the shot count; outcomes are valid; minutes are ordered.
+- xG totals match the sum of the chances; possession stays between 32 and 68 and
+  adds up to 100.
+
+Live match flow:
+- prepare_player_match() does not change the state.
+- complete_player_match(result) produces the same tables and results as
+  play_next_matchday() with the same seed.
+- Matchday results keep the chances and stats.
 
 Standings/competitions:
 - Points, goal difference, tie-breakers correct.

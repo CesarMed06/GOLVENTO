@@ -30,6 +30,43 @@ func overall_rating() -> float:
 		values.append(player.overall)
 	return _top_average(values, 11)
 
+func starting_eleven() -> Array[PlayerData]:
+	var keepers: Array[PlayerData] = []
+	var defenders: Array[PlayerData] = []
+	var midfielders: Array[PlayerData] = []
+	var forwards: Array[PlayerData] = []
+	for player in players:
+		match player.position:
+			"GK":
+				keepers.append(player)
+			"DF":
+				defenders.append(player)
+			"MF":
+				midfielders.append(player)
+			"FW":
+				forwards.append(player)
+	var eleven: Array[PlayerData] = []
+	eleven.append_array(_best(keepers, 1))
+	eleven.append_array(_best(defenders, 4))
+	eleven.append_array(_best(midfielders, 4))
+	eleven.append_array(_best(forwards, 2))
+	return eleven
+
+func _best(group: Array[PlayerData], count: int) -> Array[PlayerData]:
+	var sorted: Array[PlayerData] = []
+	for player in group:
+		sorted.append(player)
+	sorted.sort_custom(_by_overall)
+	var picked: Array[PlayerData] = []
+	for index in range(mini(count, sorted.size())):
+		picked.append(sorted[index])
+	return picked
+
+static func _by_overall(a: PlayerData, b: PlayerData) -> bool:
+	if a.overall != b.overall:
+		return a.overall > b.overall
+	return a.id < b.id
+
 func to_dict() -> Dictionary:
 	var player_data: Array = []
 	for player in players:

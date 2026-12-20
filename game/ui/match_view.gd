@@ -206,6 +206,7 @@ func _add_team(club: ClubData, kit: int, side: String) -> void:
 	var texture := load(KIT_PATTERN % kit) as Texture2D
 	var eleven: Array[PlayerData] = club.starting_eleven()
 	for index in range(mini(eleven.size(), FORMATION.size())):
+		var player: PlayerData = eleven[index]
 		var slot: Vector2 = FORMATION[index]
 		var sprite := Sprite2D.new()
 		sprite.texture = texture
@@ -224,6 +225,8 @@ func _add_team(club: ClubData, kit: int, side: String) -> void:
 			"lane": slot.x,
 			"depth": slot.y,
 			"busy": false,
+			"player_id": player.id,
+			"player": player,
 		})
 
 func _line_for_index(index: int) -> int:
@@ -727,14 +730,18 @@ func _trigger_chance(chance: Dictionary) -> void:
 	_update_scoreboard()
 	_refresh_live_stats()
 	_restart_side = "away" if side == "home" else "home"
-	_play_chance_animation(side, outcome)
+	_play_chance_animation(side, outcome, chance)
 	var scorer := player_name if player_name != "" else team.name
+	var assist_name := str(chance.get("assister", ""))
 	var minute_text := "%d'" % minute
 	match outcome:
 		"goal":
 			Sfx.play("goal")
-			_set_ticker(minute_text, "GOL!  %s (%s)" % [scorer, team.name], UiKit.GOLD)
-			_set_banner("GOL!", "%s  ·  %s" % [scorer, team.name], "%d - %d" % [_live_goals[0], _live_goals[1]])
+			_set_ticker(minute_text, "GOL!  %s · %s" % [scorer, team.name], UiKit.GOLD)
+			var banner_sub := "%s  ·  %s" % [scorer, team.name]
+			if assist_name != "":
+				banner_sub = "%s  ·  As. %s" % [scorer, assist_name]
+			_set_banner("GOL!", banner_sub, "%d - %d" % [_live_goals[0], _live_goals[1]])
 			_freeze_timer = GOAL_FREEZE
 		"save":
 			Sfx.play("save")
@@ -749,15 +756,24 @@ func _trigger_chance(chance: Dictionary) -> void:
 			_set_ticker(minute_text, "Fuera  ·  %s (%s)" % [scorer, team.name], UiKit.SOFT)
 			_freeze_timer = CHANCE_FREEZE
 
-func _play_chance_animation(side: String, outcome: String) -> void:
+func _find_player_index(side: String, player_id: int) -> int:
+	if player_id < 0:
+		return -1
+	for index in range(_players.size()):
+		var entry: Dictionary = _players[index]
+		if str(entry["side"]) == side and int(entry["player_id"]) == player_id:
+			return index
+	return -1
+
+func _play_chance_animation(side: String, outcome: String, chance: Dictionary) -> void:
 	if _action_tween != null and _action_tween.is_valid():
 		_action_tween.kill()
 	_pending_pass_index = -1
 	if _players.is_empty():
 		return
 	_clear_busy_players()
-	_ball_busy = true
 	var attacking_home := side == "home"
+	var defense_side := "away" if attacking_home else "home"
 	var attack_offset := 0 if attacking_home else mini(11, _players.size() - 1)
 	var defense_offset := mini(11, _players.size() - 1) if attacking_home else 0
 	var goal_y := 152.0 if attacking_home else 976.0
@@ -765,14 +781,23 @@ func _play_chance_animation(side: String, outcome: String) -> void:
 	var shot_distance := float(_visual_rng.randi_range(330, 400))
 	var shot_y := shot_distance if attacking_home else 1128.0 - shot_distance
 	var shot_spot := Vector2(shot_x, shot_y + 30.0)
-	var shooter_index := _nearest_index_in_range(attack_offset + 5, attack_offset + 10, shot_spot)
-	var assister_index := _nearest_index_in_range(attack_offset + 5, attack_offset + 8, shot_spot, shooter_index)
+	var shooter_index := _find_player_index(side, int(chance.get("player_id", -1)))
+	if shooter_index < 0:
+		shooter_index = _nearest_index_in_range(attack_offset + 5, attack_offset + 10, shot_spot)
+	var assister_index := _find_player_index(side, int(chance.get("assister_id", -1)))
+	if assister_index < 0 or assister_index == shooter_index:
+		assister_index = _nearest_index_in_range(attack_offset + 5, attack_offset + 8, shot_spot, shooter_index)
 	if assister_index < 0:
 		assister_index = _nearest_index_in_range(attack_offset + 5, attack_offset + 10, shot_spot, shooter_index)
-	var chaser_index := _nearest_index_in_range(defense_offset + 1, defense_offset + 4, shot_spot)
-	var keeper_index := defense_offset
+	var keeper_index := _find_player_index(defense_side, int(chance.get("keeper_id", -1)))
+	if keeper_index < 0:
+		keeper_index = defense_offset
+	var chaser_index := _find_player_index(defense_side, int(chance.get("defender_id", -1)))
+	if chaser_index < 0 or chaser_index == keeper_index:
+		chaser_index = _nearest_index_in_range(defense_offset + 1, defense_offset + 4, shot_spot)
 	if shooter_index < 0 or assister_index < 0 or chaser_index < 0:
 		return
+	_ball_busy = true
 	var shooter_entry: Dictionary = _players[shooter_index]
 	var assister_entry: Dictionary = _players[assister_index]
 	var chaser_entry: Dictionary = _players[chaser_index]
@@ -842,6 +867,7 @@ func _on_pause_pressed() -> void:
 	if _finished:
 		return
 	_paused = not _paused
+	_sync_tween_pause()
 	_pause_button.text = "SEGUIR" if _paused else "PAUSA"
 	UiKit.style_button(_pause_button, "gold" if _paused else "green")
 	if _freeze_timer <= 0.0:
@@ -849,6 +875,14 @@ func _on_pause_pressed() -> void:
 			_set_banner("PAUSA", "Partido detenido")
 		else:
 			_banner.visible = false
+
+func _sync_tween_pause() -> void:
+	if _action_tween == null or not _action_tween.is_valid():
+		return
+	if _paused:
+		_action_tween.pause()
+	else:
+		_action_tween.play()
 
 func _on_speed_pressed(index: int) -> void:
 	_speed_index = clampi(index, 0, SPEEDS.size() - 1)
@@ -912,6 +946,8 @@ func _finish() -> void:
 		return
 	_finished = true
 	_paused = false
+	_pause_button.text = "PAUSA"
+	UiKit.style_button(_pause_button, "green")
 	_freeze_timer = 0.0
 	if _action_tween != null and _action_tween.is_valid():
 		_action_tween.kill()
@@ -965,7 +1001,11 @@ func _populate_final() -> void:
 			minute_label.custom_minimum_size.x = 44.0
 			minute_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 			line.add_child(minute_label)
-			var scorer_label := UiKit.label("%s  ·  %s" % [str(entry["player"]), _club_name(int(entry["club_id"]))], 17, UiKit.TEXT)
+			var scorer_text := str(entry["player"])
+			var assist_text := str(entry.get("assist", ""))
+			if assist_text != "":
+				scorer_text += " (As. %s)" % assist_text
+			var scorer_label := UiKit.label("%s  ·  %s" % [scorer_text, _club_name(int(entry["club_id"]))], 17, UiKit.TEXT)
 			scorer_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			scorer_label.clip_text = true
 			line.add_child(scorer_label)

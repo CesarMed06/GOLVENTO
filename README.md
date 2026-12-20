@@ -8,19 +8,26 @@ Offline-first. Android first.
 Playable prototype. One fictitious country with two divisions of 12 clubs and 504
 players. The main menu shows three career slots (start a career at any of the 24
 clubs, continue or delete a slot) and persistent settings (sound on/off, fullscreen).
-An older single save is moved into slot 1 on first launch. The home screen shows the
+An older single save is moved into slot 1 on first launch. Saves are written to a temp
+file, checked, swapped in and backed up; a damaged main file falls back to the backup
+and the menu marks a slot that cannot be read. The home screen shows the
 club card, the next fixture, a BeSoccer-style standings table (points, W/D/L, goals,
-goal difference, last-five form badges and zone colours with a legend: champion,
-Europe and relegation in the first division; direct promotion, playoffs and relegation
-in the second), a squad list with Spanish positions (POR, DFC, LD, LI, MCD, MC, MCO,
-MD, MI, DC, ED, EI), sorted by overall by default and also by position, age, attack,
-defense or name, with sort chips that show a pixel arrow for the active direction, a
-player sheet with the ONCE INICIAL status (TITULAR or SUPLENTE, from the best eleven
-by overall in a 1-4-4-2), plus matchday results with crests and a per-match detail
-view with scorers and stats. The live pixel match plays the engine's chances on a
+goal difference, last-five form badges and light zone badges with dark numbers; each
+league builds its own legend: champion, Europe and two relegation places in the first
+division; direct promotion and playoffs in the second, with no relegation places
+until a third division exists), a squad list with Spanish positions (POR, DFC, LD,
+LI, MCD, MC, MCO, MD, MI, DC, ED, EI), sorted by overall by default and also by
+position, age, attack, defense or name, with sort chips that show a pixel arrow for
+the active direction, a player sheet with a role chip, TITULAR or SUPLENTE in the
+header, MEDIA and POTENCIAL blocks and attribute bars (status from the best eleven by
+overall in a 1-4-4-2), plus matchday results with crests and a per-match detail view
+with scorers, assists and stats. The live pixel match plays the engine's chances on a
 pixel pitch with 22 players in team lines, real pass flights and turnovers, one
-presser on the ball, a keeper that stays on his line, animated finishes, a midfield
-restart after every chance, xG, live stats, sound effects and a full-time summary.
+presser on the ball, a keeper that stays on his line, animated finishes with the
+shooter, assister, defender and keeper named by the engine, scorer and assist in the
+goal banner, a midfield restart after every chance, xG, live stats, sound effects, a
+pause that freezes passes, animations and the clock, and a full-time summary. Each
+world has 504 players with unique names.
 
 Next: lineups, formations, tactics and substitutions; match events (cards, offsides,
 injuries) and a more realistic live match; transfers, finances, cups and Football
@@ -72,10 +79,11 @@ python tools/build_sfx.py
 godot --headless --path . -s tests/run_tests.gd
 ```
 
-80 checks: world generation, calendar, 500 simulated matches with stats, live match
-flow, full season, squad roles, standings zones and form, save/load (including old
-saves), determinism, club choice, career slots and migration, settings round-trip and
-squad sorting.
+121 checks: world generation with unique names, calendar, 500 simulated matches with
+stats, xG spread, defense rating, live match flow, live match pause, 10,000-match
+calibration, full season, squad roles, standings zones and form, save/load and save
+safety (backup recovery, corrupt and invalid files, migrations), determinism, club
+choice, career slots and migration, settings round-trip and squad sorting.
 
 ## License
 

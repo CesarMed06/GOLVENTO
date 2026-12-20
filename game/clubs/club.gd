@@ -14,15 +14,17 @@ func attack_rating() -> float:
 	return _top_average(values, 8)
 
 func defense_rating() -> float:
-	var values: Array[int] = []
+	var keepers: Array[int] = []
+	var defenders: Array[int] = []
 	for player in players:
-		if player.position == "GK" or player.position == "DF":
-			values.append(player.defense)
-	values.sort()
-	var top: Array[int] = []
-	for index in range(values.size() - 1, max(values.size() - 6, -1), -1):
-		top.append(values[index])
-	return _average(top)
+		if player.position == "GK":
+			keepers.append(player.defense)
+		elif player.position == "DF":
+			defenders.append(player.defense)
+	var picked: Array[int] = []
+	picked.append_array(_top_values(keepers, 1))
+	picked.append_array(_top_values(defenders, 4))
+	return _average(picked)
 
 func overall_rating() -> float:
 	var values: Array[int] = []
@@ -91,13 +93,17 @@ static func from_dict(data: Dictionary) -> ClubData:
 func _top_average(values: Array[int], count: int) -> float:
 	if values.is_empty():
 		return 50.0
-	values.sort()
-	var total := 0.0
-	var taken := 0
-	for index in range(values.size() - 1, max(values.size() - 1 - count, -1), -1):
-		total += values[index]
-		taken += 1
-	return total / taken
+	return _average(_top_values(values, count))
+
+func _top_values(values: Array[int], count: int) -> Array[int]:
+	var sorted: Array[int] = []
+	for value in values:
+		sorted.append(value)
+	sorted.sort()
+	var top: Array[int] = []
+	for index in range(sorted.size() - 1, max(sorted.size() - 1 - count, -1), -1):
+		top.append(sorted[index])
+	return top
 
 func _average(values: Array[int]) -> float:
 	if values.is_empty():

@@ -38,6 +38,16 @@ on the carrier, pairwise spacing so players do not pile up, outfielders kept out
 the six-yard box, real pass flights with turnovers, keeper on his line, chance
 animation with assister, shooter, defender and keeper, midfield restart after each
 chance.
+Fourth pass (done, audit fixes): shot outcomes rebalanced (37% on target, xG as goal
+probability); xG spread keeps the team total with the 0.85 cap; defense rating uses
+one keeper and four defenders; pause freezes passes, animations, celebration timer and
+clock; chances and goal events carry shooter, assister, defender and keeper ids and
+MatchView animates those exact players; safe saves with temp file, validation, backup,
+recovery and distinct load errors; unique player names per world; division two shows
+no relegation places and each league exposes its own legend zones; zone badge contrast
+and player sheet header redesigned; 10,000-match calibration (2.46 goals, 47% home
+wins, 28% draws, 25% away wins); architecture docs mark implemented and planned
+modules; suite at 121 checks.
 Acceptance: tactics change match outcomes; subs work mid-match; manager loop playable
 for a season.
 

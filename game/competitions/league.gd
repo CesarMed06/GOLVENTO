@@ -39,14 +39,22 @@ func zone_for_rank(rank: int) -> String:
 			return "promotion"
 		if rank <= 4:
 			return "playoff"
-	else:
-		if rank == 1:
-			return "champion"
-		if rank <= 4:
-			return "europa"
+		return ""
+	if rank == 1:
+		return "champion"
+	if rank <= 4:
+		return "europa"
 	if rank >= total - 1:
 		return "relegation"
 	return ""
+
+func legend_zones() -> Array[String]:
+	var zones: Array[String] = []
+	if division == 2:
+		zones.append_array(["promotion", "playoff"])
+	else:
+		zones.append_array(["champion", "europa", "relegation"])
+	return zones
 
 func get_club(club_id: int) -> ClubData:
 	for club in clubs:

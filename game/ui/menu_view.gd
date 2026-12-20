@@ -102,12 +102,12 @@ func _refresh_slots() -> void:
 		var slot := int(slot_data["slot"])
 		var state := slot_data["state"] as GameState
 		if state == null:
-			slots_box.add_child(_empty_slot_card(slot))
+			slots_box.add_child(_empty_slot_card(slot, str(slot_data.get("error", ""))))
 		else:
 			slots_box.add_child(_career_slot_card(slot, state))
 	status_label.text = status_message
 
-func _empty_slot_card(slot: int) -> Control:
+func _empty_slot_card(slot: int, error: String = "") -> Control:
 	var panel := PanelContainer.new()
 	panel.add_theme_stylebox_override("panel", UiKit.panel_box(true, 16, 12))
 	var row := HBoxContainer.new()
@@ -118,7 +118,10 @@ func _empty_slot_card(slot: int) -> Control:
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	info.add_child(UiKit.label("CARRERA %d" % slot, 10, UiKit.MUTED, true))
-	info.add_child(UiKit.label("Sin partida guardada", 21, UiKit.SOFT))
+	var empty_text := "Sin partida guardada"
+	if error != "" and error != "missing":
+		empty_text = "Partida dañada: no se pudo leer"
+	info.add_child(UiKit.label(empty_text, 21, UiKit.SOFT))
 	row.add_child(info)
 	var create_button := UiKit.make_button("CREAR CARRERA", "gold", 12)
 	create_button.custom_minimum_size = Vector2(170.0, 46.0)

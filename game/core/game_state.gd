@@ -142,6 +142,109 @@ static func from_dict(data: Dictionary) -> GameState:
 	state.last_results = data.get("last_results", [])
 	return state
 
+static func is_valid_dict(data: Dictionary) -> bool:
+	if not _is_number(data.get("version")) or int(data.get("version")) != SAVE_VERSION:
+		return false
+	if not _is_number(data.get("seed")) or not _is_number(data.get("season")) or int(data.get("season")) < 1:
+		return false
+	if not _is_number(data.get("player_club_id")):
+		return false
+	var leagues_value = data.get("leagues")
+	if typeof(leagues_value) != TYPE_ARRAY or (leagues_value as Array).is_empty():
+		return false
+	var club_ids := {}
+	for league_entry in leagues_value:
+		if typeof(league_entry) != TYPE_DICTIONARY:
+			return false
+		if not _valid_league(league_entry, club_ids):
+			return false
+	if not club_ids.has(int(data.get("player_club_id"))):
+		return false
+	if data.has("last_results") and typeof(data.get("last_results")) != TYPE_ARRAY:
+		return false
+	return true
+
+static func _valid_league(data: Dictionary, club_ids: Dictionary) -> bool:
+	if not _is_number(data.get("division")) or not _is_number(data.get("matchday")):
+		return false
+	if int(data.get("matchday")) < 0:
+		return false
+	var clubs_value = data.get("clubs")
+	if typeof(clubs_value) != TYPE_ARRAY or (clubs_value as Array).is_empty():
+		return false
+	var local_ids := {}
+	for club_entry in clubs_value:
+		if typeof(club_entry) != TYPE_DICTIONARY:
+			return false
+		if not _valid_club(club_entry, club_ids):
+			return false
+		local_ids[int((club_entry as Dictionary).get("id"))] = true
+	var standings_value = data.get("standings")
+	if typeof(standings_value) != TYPE_ARRAY or (standings_value as Array).size() != local_ids.size():
+		return false
+	var table_ids := {}
+	for row in standings_value:
+		if typeof(row) != TYPE_DICTIONARY:
+			return false
+		var row_dict: Dictionary = row
+		var club_id := int(row_dict.get("club_id", -1))
+		if not local_ids.has(club_id) or table_ids.has(club_id):
+			return false
+		table_ids[club_id] = true
+		for key in ["played", "won", "drawn", "lost", "gf", "ga", "points"]:
+			if not _is_number(row_dict.get(key)):
+				return false
+		if row_dict.has("form"):
+			if typeof(row_dict.get("form")) != TYPE_ARRAY:
+				return false
+			for entry in row_dict["form"]:
+				if typeof(entry) != TYPE_STRING:
+					return false
+	var calendar_value = data.get("calendar")
+	if typeof(calendar_value) != TYPE_ARRAY or (calendar_value as Array).is_empty():
+		return false
+	for round_entry in calendar_value:
+		if typeof(round_entry) != TYPE_ARRAY:
+			return false
+		for fixture in round_entry:
+			if typeof(fixture) != TYPE_DICTIONARY:
+				return false
+			var fixture_dict: Dictionary = fixture
+			if not _is_number(fixture_dict.get("home")) or not _is_number(fixture_dict.get("away")):
+				return false
+	return true
+
+static func _valid_club(data: Dictionary, club_ids: Dictionary) -> bool:
+	if not _is_number(data.get("id")) or not _is_number(data.get("division")):
+		return false
+	if typeof(data.get("name")) != TYPE_STRING or str(data.get("name")) == "":
+		return false
+	var club_id := int(data.get("id"))
+	if club_ids.has(club_id):
+		return false
+	club_ids[club_id] = true
+	var players_value = data.get("players")
+	if typeof(players_value) != TYPE_ARRAY or (players_value as Array).is_empty():
+		return false
+	for player_entry in players_value:
+		if typeof(player_entry) != TYPE_DICTIONARY:
+			return false
+		var player_dict: Dictionary = player_entry
+		if not _is_number(player_dict.get("id")) or typeof(player_dict.get("name")) != TYPE_STRING or str(player_dict.get("name")) == "":
+			return false
+		if not _is_number(player_dict.get("age")):
+			return false
+		var position := str(player_dict.get("position", ""))
+		if not (position in ["GK", "DF", "MF", "FW"]):
+			return false
+		for key in ["attack", "defense", "overall", "potential"]:
+			if not _is_number(player_dict.get(key)):
+				return false
+	return true
+
+static func _is_number(value) -> bool:
+	return typeof(value) == TYPE_INT or typeof(value) == TYPE_FLOAT
+
 func _matchday_rng() -> RandomNumberGenerator:
 	var league := get_player_league()
 	var index := 0

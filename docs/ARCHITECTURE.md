@@ -3,38 +3,72 @@
 ## Principles
 
 - Match engine is independent of rendering. Visuals can change without rewriting simulation.
-- Data-driven: clubs, players, competitions come from JSON packs, not hardcoded.
+- Data-driven: clubs, players, competitions come from JSON packs, not hardcoded (packs planned).
 - Offline-first: no network dependency for gameplay.
 - Modular: each system lives in its own folder under game/.
 
 ## Module map
 
-- game/match_engine: chance-based simulation (shots, xG, outcomes, goal events, stats).
-- game/ui: UiKit theme and widgets, MenuView (career slots, new career club picker,
-  settings), HomeView (club, fixture, standings, squad, results, player sheet and match
-  detail overlays), MatchView (live pixel match), main flow controller.
-- game/core: GameState, SaveManager (career slots and legacy migration), GameSettings
-  (sound and fullscreen preferences), Sfx sound helper, world and career flow.
-- game/players: attributes, positional role (POR, DFC, LD, LI, MCD, MC, MCO, MD, MI,
-  DC, ED, EI), evolution, injuries, contracts, appearance.
-- game/tactics: formations, roles, instructions, set pieces.
-- game/clubs: squad, staff, facilities, finances.
-- game/transfers: market, negotiations, AI club needs.
-- game/competitions: leagues, cups, scheduling, standings.
-- game/finances: budgets, salaries, revenue, debt.
-- game/database_packs: import, validation, versioning.
-- game/stories: scenarios, campaigns, difficulty rating.
-- game/staff: employees, delegation, automation.
-- tools: offline art and sound generation scripts (not part of the game runtime).
+Status per module: Implemented, In development or Planned.
+
+- game/match_engine (implemented): chance-based simulation. Shots come from a Poisson
+  roll per side and xG is spread over the chances (`_spread_xg`) keeping the team
+  total: the excess above 0.85 per chance is redistributed and the values are rounded
+  to hundredths without losing xG. `_roll_outcome` decides goal (probability = xG),
+  save (up to the on-target threshold), block or miss. Each chance names a shooter, an
+  assister, a defender and a keeper from the starting elevens; goal events keep the
+  scorer and assist ids. Stats: shots, on target, goals, xG (sum of the chance xG),
+  possession 32-68 summing to 100.
+- game/ui (implemented): UiKit theme and widgets, MenuView (career slots with corrupt
+  save notice, new career club picker, settings), HomeView (club card, fixture,
+  standings, squad, results, player sheet and match detail overlays), MatchView (live
+  pixel match), main.gd flow controller.
+- game/core (implemented): GameState (save structure validation), SaveManager (career
+  slots, legacy migration, safe writes, backups, load error report, version
+  migrations), GameSettings (sound and fullscreen preferences), Sfx sound helper.
+- game/players (implemented, basic): id, name, age, line position (GK/DF/MF/FW), role
+  code (POR, DFC, LD, LI, MCD, MC, MCO, MD, MI, DC, ED, EI), attack, defense, overall,
+  potential. Contract, health, personality, appearance, growth and decline planned.
+- game/clubs (implemented, basic): squad, attack rating (top 8 outfield by attack),
+  defense rating (best keeper plus best four defenders by defense), overall rating
+  and starting eleven (best 1 GK, 4 DF, 4 MF, 2 FW by overall). Staff, facilities and
+  finances planned.
+- game/competitions (implemented, basic): leagues, double round-robin calendar,
+  standings (points, W/D/L, goals, last-five form), zone mapping and legend zones per
+  division (first: champion, Europe, two relegation places; second: direct promotion
+  and playoffs, no relegation until a third tier exists). Cups, third tier and
+  promotions/relegations planned.
+- game/tactics (planned): formations, roles, instructions, set pieces.
+- game/transfers (planned): market, negotiations, AI club needs.
+- game/finances (planned): budgets, salaries, revenue, debt.
+- game/database_packs (planned): import, validation, versioning.
+- game/stories (planned): scenarios, campaigns, difficulty rating.
+- game/staff (planned): employees, delegation, automation.
+- tools (implemented): offline art and sound generation scripts (not part of the
+  game runtime).
 
 ## Data model (high level)
 
-- Player: identity, line position (GK/DF/MF/FW), role code, attributes (grouped), career,
-  contract, health, personality, appearance.
-- Club: identity, squad, staff, finances, facilities, history.
-- Competition: format, rules, participants, schedule, standings (points, W/D/L, goals,
-  last-five form) and zone mapping per division.
-- Football Pack: metadata (version, author, season), competitions, clubs, players, graphics.
+- Player: id (identity), name (unique inside a world), age, line position, role code,
+  attack, defense, overall, potential. The world generator builds 504 players from
+  pools of 71 first names and 134 last names and retries on collisions.
+- Club: id, name, division, squad.
+- Competition: division, clubs, calendar, standings (points, W/D/L, goals, form) and
+  zone mapping.
+- Save: version, seed, season, player club id, leagues, last results. Save version 1
+  is current; `SaveManager._migrate` accepts version 0 (missing header) and fills the
+  version, and rejects unknown versions.
+- Football Pack: metadata, competitions, clubs, players, graphics (planned).
+
+## Simulation and calibration
+
+- Current engine (December 2026, 10,000 simulated matches between first division
+  clubs): 2.46 goals per match, 15.8 shots per match, 37% of shots on target, 47%
+  home wins, 28% draws, 25% away wins.
+- Home advantage: +0.20 to the home expected goals and +0.6 to the mean home shots.
+- Shot outcome: goal with probability xG; otherwise on target (save) up to
+  `max(xG + 0.08, 0.30 + 0.45 * xG)`; then 22% block; the rest miss. On target always
+  includes goals, so shots >= on target >= goals holds.
 
 ## Rendering
 
@@ -49,9 +83,11 @@
   emblem, pitch, UI tiles). Fonts: Pixelify Sans and Silkscreen (SIL OFL).
 - UI numbers use Silkscreen for legibility; body text uses Pixelify Sans. Standings
   columns, zone badges, form badges and legend follow the BeSoccer layout; rows that
-  open a detail view are built with flat button rows and share the tick sound.
-- Old saves stay compatible: missing roles fall back to the line position and missing
-  form starts empty.
+  open a detail view are built with flat button rows and share the tick sound. Zone
+  badges use dark text on light zone colours and the legend is read from
+  `League.legend_zones()`, so each competition lists its own zones.
+- Player sheet: role chip, name and role with age; TITULAR or SUPLENTE chip in the
+  header; MEDIA and POTENCIAL as two equal blocks; attribute bars below.
 - MatchView motion is visual only: every sprite faces the camera. Each team plays a
   4-4-2 defined by lane and depth from its own goal, with a depth range and a width
   per line (keeper, defense, midfield, attack). Lines shift toward the ball, widen
@@ -60,10 +96,13 @@
   targets and on current sprites keeps players spaced, and outfielders are clamped
   outside their own six-yard box. The ball is carried at the carrier's feet and
   passed with a real flight to a teammate ahead (with a chance of a turnover to the
-  nearest opponent); passes never change the engine result. Each chance animates an
-  assister, a shooter, a defender and the keeper (goal, save, block or miss), then
-  play restarts from a central midfielder of the team that conceded. Outcomes come
-  from the engine's chance list, never from the visuals.
+  nearest opponent); passes never change the engine result. Each chance animates the
+  assister, shooter, defender and keeper stored in the engine chance (matched by
+  player id, with a proximity fallback), then play restarts from a central midfielder
+  of the team that conceded. Goals show the scorer and assist in the banner, ticker
+  and final summary. Outcomes come from the engine's chance list, never from the
+  visuals. PAUSA freezes the clock, the celebration timer and the active Tween
+  (passes and chance animations), and resumes from the same point.
 - Audio: Sfx keeps a small pool of AudioStreamPlayers on the scene root and plays
   generated WAV effects (click, whistle, kick, save, miss, goal) from assets/audio/sfx.
 - Desktop window: viewport is 720x1280 with a 506x900 window override; F11, Esc or
@@ -78,12 +117,23 @@
 - Settings: GameSettings uses ConfigFile at user://settings.cfg for sound on/off,
   volume and fullscreen. Sfx checks the setting before playing.
 
+## Save safety
+
+- `save_state` writes `path.tmp`, reads it back, validates the structure with
+  `GameState.is_valid_dict`, copies the current file to `path.bak` and renames the
+  temp file over the main file. A failed write never replaces a good save.
+- `load_state_report` returns the state plus an error code: `missing`, `unreadable`,
+  `corrupt`, `unsupported_version` or `invalid`. If the main file cannot be loaded
+  and `path.bak` is valid, the backup state is returned with `recovered = true`.
+- `delete_career` removes the main file, the backup and any temp file.
+
 ## Testing
 
-- Headless GDScript suite for unit/integration tests (GdUnit4 optional later).
+- Headless GDScript suite (tests/run_tests.gd, 121 checks), including a 10,000-match
+  calibration run and a live pause test with a real Tween.
 - Acceptance: thousands of simulated seasons with sane results, no crashes, coherent stats.
 - Match engine tested without rendering.
 
 ## Android export
 
-- Godot export templates + Android SDK. Handled in Block 9.
+- Godot export templates + Android SDK. Planned for the polish block.

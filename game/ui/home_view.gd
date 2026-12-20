@@ -13,14 +13,13 @@ const POSITION_COLORS := {"GK": Color("e8c547"), "DF": Color("7fb5e6"), "MF": Co
 const ROLE_ORDER := {"POR": 0, "LD": 1, "DFC": 2, "LI": 3, "MCD": 4, "MC": 5, "MCO": 6, "MD": 7, "MI": 8, "DC": 9, "ED": 10, "EI": 11}
 const STANDING_COLUMNS := [["PTS", 38.0], ["PJ", 30.0], ["PG", 30.0], ["PE", 30.0], ["PP", 30.0], ["GF", 30.0], ["GC", 30.0], ["DG", 44.0]]
 const ZONE_STYLE := {
-	"champion": ["CAMPEON", Color("e3c063")],
-	"promotion": ["ASCENSO DIRECTO", Color("6fbf73")],
-	"playoff": ["PLAYOFFS", Color("5b9bd5")],
-	"europa": ["EUROPA", Color("5b9bd5")],
-	"relegation": ["DESCENSO", Color("d96b62")],
+	"champion": ["CAMPEON", Color("f0cd6a")],
+	"promotion": ["ASCENSO DIRECTO", Color("86d98c")],
+	"playoff": ["PLAYOFFS", Color("7fb6ef")],
+	"europa": ["EUROPA", Color("7fb6ef")],
+	"relegation": ["DESCENSO", Color("f29a90")],
 }
-const ZONE_LEGENDS := {1: ["champion", "europa", "relegation"], 2: ["promotion", "playoff", "relegation"]}
-const FORM_COLORS := {"V": Color("6fbf73"), "E": Color("e0b45a"), "D": Color("d96b62")}
+const FORM_COLORS := {"V": Color("86d98c"), "E": Color("e9c276"), "D": Color("f29a90")}
 const AWAY_BAR_COLOR := Color("6f9fd1")
 
 var state: GameState
@@ -317,7 +316,7 @@ func _populate_standings() -> void:
 	for index in range(table.size()):
 		var row: Dictionary = table[index]
 		list.add_child(_standings_row(index + 1, row, league.zone_for_rank(index + 1)))
-	content_box.add_child(_build_legend(league.division))
+	content_box.add_child(_build_legend(league))
 
 func _standings_header() -> Control:
 	var header := HBoxContainer.new()
@@ -390,10 +389,10 @@ func _position_badge(rank: int, zone: String, highlight: bool) -> Control:
 	style.content_margin_top = 2.0
 	style.content_margin_bottom = 2.0
 	badge.add_theme_stylebox_override("panel", style)
-	badge.custom_minimum_size = Vector2(32.0, 28.0)
+	badge.custom_minimum_size = Vector2(34.0, 30.0)
 	badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var color := UiKit.BG_DEEP if zoned else (UiKit.GOLD if highlight else UiKit.SOFT)
-	var label := UiKit.label(str(rank), 14, color, true)
+	var color := Color("07110b") if zoned else (UiKit.GOLD if highlight else UiKit.SOFT)
+	var label := UiKit.label(str(rank), 15, color, true)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	badge.add_child(label)
@@ -426,13 +425,15 @@ func _form_badge(letter: String) -> Control:
 	badge.add_child(label)
 	return badge
 
-func _build_legend(division: int) -> Control:
+func _build_legend(league: League) -> Control:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 18)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_child(UiKit.label("LEYENDA", 11, UiKit.MUTED, true))
-	var zones: Array = ZONE_LEGENDS.get(division, [])
+	var zones: Array[String] = league.legend_zones()
 	for key in zones:
+		if not ZONE_STYLE.has(str(key)):
+			continue
 		var zone_info: Array = ZONE_STYLE[str(key)]
 		var item := HBoxContainer.new()
 		item.add_theme_constant_override("separation", 6)
@@ -689,48 +690,39 @@ func _close_overlay() -> void:
 	UiKit.clear_children(_overlay)
 
 func _open_player_sheet(player: PlayerData) -> void:
-	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(560.0, 0.0)
-	panel.add_theme_stylebox_override("panel", UiKit.panel_box(false, 20, 16))
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 8)
-	panel.add_child(box)
-	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 12)
-	box.add_child(top)
-	var role_color: Color = POSITION_COLORS.get(player.position, UiKit.TEXT)
-	var role_chip := PanelContainer.new()
-	var chip_style := StyleBoxFlat.new()
-	chip_style.bg_color = role_color
-	chip_style.content_margin_left = 8.0
-	chip_style.content_margin_right = 8.0
-	chip_style.content_margin_top = 4.0
-	chip_style.content_margin_bottom = 4.0
-	role_chip.add_theme_stylebox_override("panel", chip_style)
-	role_chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	role_chip.add_child(UiKit.label(player.role_code(), 15, UiKit.BG_DEEP, true))
-	top.add_child(role_chip)
-	var title_box := VBoxContainer.new()
-	title_box.add_theme_constant_override("separation", 0)
-	title_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var name_label := UiKit.label(player.name, 28, UiKit.TEXT)
-	name_label.clip_text = true
-	title_box.add_child(name_label)
-	title_box.add_child(UiKit.label("%s · %d años" % [player.role_name(), player.age], 17, UiKit.MUTED))
-	top.add_child(title_box)
-
 	var starter := false
 	var club := state.get_player_club()
 	if club != null:
 		for eleven_player in club.starting_eleven():
 			if eleven_player.id == player.id:
 				starter = true
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(560.0, 0.0)
+	panel.add_theme_stylebox_override("panel", UiKit.panel_box(false, 20, 16))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	panel.add_child(box)
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 12)
+	box.add_child(top)
+	var role_color: Color = POSITION_COLORS.get(player.position, UiKit.TEXT)
+	top.add_child(_chip(player.role_code(), role_color, Color("07110b"), 15))
+	var title_box := VBoxContainer.new()
+	title_box.add_theme_constant_override("separation", 0)
+	title_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var name_label := UiKit.label(player.name, 28, UiKit.TEXT)
+	name_label.clip_text = true
+	title_box.add_child(name_label)
+	title_box.add_child(UiKit.label("%s · %d años" % [player.role_name(), player.age], 17, UiKit.MUTED))
+	top.add_child(title_box)
+	top.add_child(_chip("TITULAR" if starter else "SUPLENTE", Color("86d98c") if starter else Color("3f5446"), Color("07110b") if starter else UiKit.SOFT, 11))
+
 	var summary := HBoxContainer.new()
-	summary.add_theme_constant_override("separation", 22)
+	summary.add_theme_constant_override("separation", 10)
 	box.add_child(summary)
-	summary.add_child(_summary_block("MEDIA", str(player.overall), UiKit.GOLD, 30))
-	summary.add_child(_summary_block("POTENCIAL", str(player.potential), UiKit.SOFT, 30))
-	summary.add_child(_summary_block("ONCE INICIAL", "TITULAR" if starter else "SUPLENTE", Color("7fc98f") if starter else UiKit.MUTED, 14))
+	summary.add_child(_rating_block("MEDIA", str(player.overall), UiKit.GOLD))
+	summary.add_child(_rating_block("POTENCIAL", str(player.potential), UiKit.SOFT))
 
 	box.add_child(UiKit.label("ATRIBUTOS", 11, UiKit.MUTED, true))
 	box.add_child(_attribute_bar("ATAQUE", player.attack, Color("e58a7a")))
@@ -744,12 +736,39 @@ func _open_player_sheet(player: PlayerData) -> void:
 	box.add_child(close_button)
 	_open_overlay(panel)
 
-func _summary_block(caption: String, value: String, color: Color, value_size: int) -> Control:
+func _chip(text: String, background: Color, text_color: Color, font_size: int) -> Control:
+	var chip := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = background
+	style.content_margin_left = 9.0
+	style.content_margin_right = 9.0
+	style.content_margin_top = 4.0
+	style.content_margin_bottom = 4.0
+	chip.add_theme_stylebox_override("panel", style)
+	chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	chip.add_child(UiKit.label(text, font_size, text_color, true))
+	return chip
+
+func _rating_block(caption: String, value: String, color: Color) -> Control:
+	var panel := PanelContainer.new()
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(1.0, 1.0, 1.0, 0.05)
+	style.content_margin_left = 10.0
+	style.content_margin_right = 10.0
+	style.content_margin_top = 6.0
+	style.content_margin_bottom = 6.0
+	panel.add_theme_stylebox_override("panel", style)
 	var block := VBoxContainer.new()
 	block.add_theme_constant_override("separation", 0)
-	block.add_child(UiKit.label(caption, 11, UiKit.MUTED, true))
-	block.add_child(UiKit.label(value, value_size, color, true))
-	return block
+	panel.add_child(block)
+	var caption_label := UiKit.label(caption, 11, UiKit.MUTED, true)
+	caption_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	block.add_child(caption_label)
+	var value_label := UiKit.label(value, 32, color, true)
+	value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	block.add_child(value_label)
+	return panel
 
 func _attribute_bar(title: String, value: int, color: Color) -> Control:
 	var row := HBoxContainer.new()
@@ -828,7 +847,11 @@ func _open_match_detail(entry: Dictionary) -> void:
 			minute_label.custom_minimum_size.x = 44.0
 			minute_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 			line.add_child(minute_label)
-			var scorer_label := UiKit.label("%s  ·  %s" % [str(item["player"]), _entry_club_name(entry, int(item["club_id"]))], 18, UiKit.TEXT)
+			var scorer_name := str(item["player"])
+			var assist_name := str(item.get("assist", ""))
+			if assist_name != "":
+				scorer_name += " (As. %s)" % assist_name
+			var scorer_label := UiKit.label("%s  ·  %s" % [scorer_name, _entry_club_name(entry, int(item["club_id"]))], 18, UiKit.TEXT)
 			scorer_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			scorer_label.clip_text = true
 			line.add_child(scorer_label)

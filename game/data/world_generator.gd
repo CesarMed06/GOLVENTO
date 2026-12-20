@@ -2,23 +2,35 @@ class_name WorldGenerator
 extends RefCounted
 
 const FIRST_NAMES := [
-	"Adrián", "Álvaro", "Bruno", "César", "Darío", "Diego", "Elián", "Enzo",
-	"Fabio", "Félix", "Gael", "Gonzalo", "Héctor", "Hugo", "Iker", "Iván",
-	"Joel", "Kai", "Leo", "Lucas", "Marco", "Mateo", "Nael", "Nico",
-	"Óscar", "Pablo", "Rai", "Rubén", "Samuel", "Teo", "Thiago", "Unai",
-	"Víctor", "Xavi", "Yago", "Álex",
+	"Aarón", "Adrián", "Aitor", "Alberto", "Álvaro", "Andrés", "Ángel", "Arturo",
+	"Asier", "Biel", "Bruno", "César", "Cristian", "Dani", "Darío", "Diego",
+	"Edgar", "Elián", "Emilio", "Enzo", "Eric", "Esteban", "Fabio", "Félix",
+	"Fernando", "Gabriel", "Gael", "Gonzalo", "Guille", "Héctor", "Hugo", "Iker",
+	"Iván", "Izan", "Javier", "Joel", "Jorge", "José", "Juan", "Kai",
+	"Leo", "Lorenzo", "Lucas", "Luis", "Manuel", "Marco", "Martín", "Mateo",
+	"Miguel", "Nacho", "Nael", "Nico", "Óliver", "Óscar", "Pablo", "Rai",
+	"Raúl", "Rodrigo", "Rubén", "Samuel", "Sergio", "Simón", "Teo", "Thiago",
+	"Tomás", "Unai", "Valentín", "Víctor", "Xavi", "Yago", "Álex",
 ]
 
 const LAST_NAMES := [
-	"Acosta", "Aguilar", "Almeida", "Aranda", "Arenas", "Arroyo", "Barbero", "Bastida",
-	"Bermejo", "Bravo", "Cabrera", "Calvo", "Campos", "Cano", "Cárdenas", "Carrasco",
-	"Castaño", "Córdoba", "Cortés", "Cuadrado", "Delgado", "Duarte", "Escobar", "Esteban",
-	"Fajardo", "Ferrer", "Fuentes", "Galán", "Garrido", "Gil", "Guardado", "Herrera",
-	"Iglesias", "Lara", "Leal", "Lobo", "Lucena", "Marín", "Mena", "Molina",
-	"Montero", "Núñez", "Ocampo", "Olmos", "Pardo", "Pavón", "Pineda", "Prieto",
-	"Quintana", "Ramos", "Redondo", "Rey", "Rivas", "Robles", "Salas", "Sanz",
-	"Sarmiento", "Segura", "Serra", "Solano", "Soria", "Toledo", "Valera", "Vargas",
-	"Vega", "Velasco", "Vidal", "Villa", "Zamora", "Zorrilla",
+	"Abad", "Acosta", "Aguilar", "Alfaro", "Almeida", "Amador", "Aranda", "Arenas",
+	"Arroyo", "Arteaga", "Barbero", "Bastida", "Benítez", "Bermejo", "Bravo", "Bustos",
+	"Cabrera", "Cáceres", "Calvo", "Campos", "Cano", "Cárdenas", "Carrasco", "Carrillo",
+	"Casado", "Castaño", "Córdoba", "Cortés", "Cuadrado", "Cuesta", "Delgado", "Domínguez",
+	"Duarte", "Egea", "Escobar", "Esteban", "Fajardo", "Falcón", "Ferrer", "Fuentes",
+	"Galán", "Gallego", "Garrido", "Gil", "Giménez", "Godoy", "Guardado", "Guzmán",
+	"Herrera", "Hidalgo", "Ibáñez", "Iglesias", "Jimeno", "Laguna", "Lara", "Leal",
+	"Lobo", "Lozano", "Lucena", "Marín", "Márquez", "Medina", "Mena", "Méndez",
+	"Mesa", "Molina", "Montero", "Montiel", "Morales", "Muñoz", "Nieto", "Núñez",
+	"Ocampo", "Ochoa", "Olmos", "Ortega", "Osorio", "Pacheco", "Padilla", "Palacios",
+	"Pardo", "Pavón", "Peralta", "Pérez", "Pineda", "Prado", "Prieto", "Quintana",
+	"Quintero", "Ramos", "Redondo", "Rey", "Reyes", "Rico", "Rivas", "Robles",
+	"Rojas", "Romero", "Rubio", "Ruiz", "Sáez", "Salas", "Salazar", "Salgado",
+	"Sánchez", "Santos", "Sanz", "Sarmiento", "Sastre", "Segura", "Serra", "Serrano",
+	"Solano", "Soler", "Soria", "Suárez", "Toledo", "Torres", "Trujillo", "Valdés",
+	"Valera", "Vallejo", "Varela", "Vargas", "Vázquez", "Vega", "Velasco", "Vicente",
+	"Vidal", "Villa", "Villalba", "Zamora", "Zapata", "Zorrilla",
 ]
 
 const DIVISION_ONE := [
@@ -49,6 +61,7 @@ const ROLE_PLAN := [
 
 static func build(rng: RandomNumberGenerator) -> Dictionary:
 	var all_clubs: Array[ClubData] = []
+	var used_names := {}
 	var next_player_id := 1
 	for division in range(1, 3):
 		var names: Array = DIVISION_ONE if division == 1 else DIVISION_TWO
@@ -59,7 +72,7 @@ static func build(rng: RandomNumberGenerator) -> Dictionary:
 			club.division = division
 			var club_bonus := rng.randi_range(-5, 5)
 			for index in range(POSITION_PLAN.size()):
-				club.players.append(_make_player(next_player_id, rng, division, club_bonus, str(POSITION_PLAN[index]), str(ROLE_PLAN[index])))
+				club.players.append(_make_player(next_player_id, rng, division, club_bonus, str(POSITION_PLAN[index]), str(ROLE_PLAN[index]), used_names))
 				next_player_id += 1
 			all_clubs.append(club)
 	var division_one_clubs: Array[ClubData] = []
@@ -79,10 +92,20 @@ static func build(rng: RandomNumberGenerator) -> Dictionary:
 		"player_club_id": division_two_clubs[6].id,
 	}
 
-static func _make_player(id: int, rng: RandomNumberGenerator, division: int, club_bonus: int, position: String, role: String) -> PlayerData:
+static func _make_player(id: int, rng: RandomNumberGenerator, division: int, club_bonus: int, position: String, role: String, used_names: Dictionary) -> PlayerData:
 	var player := PlayerData.new()
 	player.id = id
-	player.name = str(FIRST_NAMES[rng.randi_range(0, FIRST_NAMES.size() - 1)]) + " " + str(LAST_NAMES[rng.randi_range(0, LAST_NAMES.size() - 1)])
+	var full_name := ""
+	var attempts := 0
+	while attempts < 200:
+		full_name = str(FIRST_NAMES[rng.randi_range(0, FIRST_NAMES.size() - 1)]) + " " + str(LAST_NAMES[rng.randi_range(0, LAST_NAMES.size() - 1)])
+		if not used_names.has(full_name):
+			break
+		attempts += 1
+	if used_names.has(full_name):
+		full_name = "%s %d" % [full_name, id]
+	used_names[full_name] = true
+	player.name = full_name
 	player.age = rng.randi_range(17, 35)
 	player.position = position
 	player.role = role

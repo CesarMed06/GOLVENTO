@@ -37,6 +37,9 @@ signing/
 *.save
 user://
 
+# Local e2e tooling (never commit)
+.e2e/
+
 # AI tooling and private notes (never commit)
 .freebuff/
 .cloud-attachments/

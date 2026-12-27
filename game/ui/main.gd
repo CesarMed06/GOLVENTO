@@ -27,11 +27,12 @@ func _is_fullscreen() -> bool:
 
 func _toggle_fullscreen() -> void:
 	var window := get_window()
-	if _is_fullscreen():
+	var was_fullscreen := _is_fullscreen()
+	if was_fullscreen:
 		window.mode = Window.MODE_WINDOWED
 	else:
 		window.mode = Window.MODE_FULLSCREEN
-	GameSettings.fullscreen = not _is_fullscreen()
+	GameSettings.fullscreen = not was_fullscreen
 	GameSettings.save_settings()
 
 func _show_menu(message: String = "") -> void:

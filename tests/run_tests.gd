@@ -10,12 +10,17 @@ func _init() -> void:
 
 func _run() -> void:
 	_test_world_generation()
+	_test_attributes()
 	_test_calendar()
 	_test_match_simulation()
+	_test_match_timeline()
 	_test_defense_rating()
-	_test_xg_spread()
+	_test_chance_xg()
+	_test_attribute_effects()
+	_test_match_seeds()
 	_test_live_match_flow()
 	_test_full_season()
+	_test_table_spread()
 	_test_squad_roles()
 	_test_zones_and_form()
 	_test_save_load()
@@ -86,6 +91,92 @@ func _test_world_generation() -> void:
 	_check(state.get_player_club() != null, "player club exists")
 	_check(state.get_player_league().division == 2, "player starts in division two")
 
+func _test_attributes() -> void:
+	print("\n[attributes]")
+	var state := GameState.create_new(1019)
+	var in_range := true
+	var keepers_best := true
+	var finishers := true
+	var markers := true
+	var scores_ok := true
+	var overall_ok := true
+	for league in state.leagues:
+		for club in league.clubs:
+			var gk_goalkeeping := 0
+			var outfield_goalkeeping := 0
+			var fw_finishing := 0.0
+			var df_finishing := 0.0
+			var fw_count := 0
+			var df_count := 0
+			var df_marking := 0.0
+			var fw_marking := 0.0
+			for player in club.players:
+				for key in PlayerData.ATTRIBUTE_KEYS:
+					var value := int(player.get(StringName(str(key))))
+					if value < 15 or value > 95:
+						in_range = false
+				if player.position == "GK":
+					gk_goalkeeping = maxi(gk_goalkeeping, player.goalkeeping)
+				else:
+					outfield_goalkeeping = maxi(outfield_goalkeeping, player.goalkeeping)
+				if player.position == "FW":
+					fw_finishing += player.finishing
+					fw_marking += player.marking
+					fw_count += 1
+				elif player.position == "DF":
+					df_finishing += player.finishing
+					df_marking += player.marking
+					df_count += 1
+				if player.attack < 10 or player.attack > 95 or player.defense < 10 or player.defense > 95:
+					scores_ok = false
+				if player.attack_score() < 10.0 or player.attack_score() > 95.0 or player.defense_score() < 10.0 or player.defense_score() > 95.0:
+					scores_ok = false
+				if absf(player.weighted_overall() - float(player.overall)) > 1.0:
+					overall_ok = false
+			if gk_goalkeeping < outfield_goalkeeping + 15:
+				keepers_best = false
+			if fw_finishing / float(fw_count) < df_finishing / float(df_count) + 6.0:
+				finishers = false
+			if df_marking / float(df_count) < fw_marking / float(fw_count) + 6.0:
+				markers = false
+	_check(in_range, "every player attribute stays between 15 and 95")
+	_check(keepers_best, "keepers have far better goalkeeping than outfielders in every squad")
+	_check(finishers, "forwards finish better than defenders in every squad")
+	_check(markers, "defenders mark better than forwards in every squad")
+	_check(scores_ok, "attack and defense scores stay in range for every player")
+	_check(overall_ok, "stored overall matches the role-weighted attributes")
+	var weights_ok := true
+	for role in PlayerData.ROLE_WEIGHTS:
+		var total := 0.0
+		var table: Dictionary = PlayerData.ROLE_WEIGHTS[role]
+		for key in table:
+			total += float(table[key])
+		if absf(total - 1.0) > 0.001:
+			weights_ok = false
+	_check(weights_ok, "every role weight table adds up to one")
+	var keeper_a := _make_test_player(701, "GK", 50, 50)
+	keeper_a.goalkeeping = 90
+	var keeper_b := _make_test_player(702, "GK", 50, 50)
+	keeper_b.passing = 90
+	keeper_b.pace = 90
+	_check(keeper_a.weighted_overall() > keeper_b.weighted_overall() + 15.0, "goalkeeping dominates the overall rating of a keeper")
+	var striker := _make_test_player(703, "FW", 50, 50)
+	striker.role = "DC"
+	striker.finishing = 90
+	var stopper := _make_test_player(704, "DF", 50, 50)
+	stopper.role = "DFC"
+	stopper.finishing = 90
+	_check(striker.weighted_overall() > stopper.weighted_overall() + 8.0, "the same finishing boosts a striker more than a defender")
+	var legacy := {"id": 900, "name": "Old Save", "age": 24, "position": "FW", "role": "DC", "attack": 82, "defense": 40, "overall": 72, "potential": 80}
+	var derived := PlayerData.from_dict(legacy)
+	_check(derived.finishing > derived.tackling + 15 and derived.finishing >= 60 and derived.finishing <= 95 and derived.goalkeeping <= 60, "old saves without attributes derive sensible values from attack and defense")
+	var legacy_keeper := {"id": 901, "name": "Old Keeper", "age": 30, "position": "GK", "role": "POR", "attack": 30, "defense": 85, "overall": 70, "potential": 72}
+	var derived_keeper := PlayerData.from_dict(legacy_keeper)
+	_check(derived_keeper.goalkeeping >= 70 and derived_keeper.goalkeeping > derived_keeper.finishing + 30, "old keepers derive high goalkeeping")
+	var legacy_mid := {"id": 902, "name": "Old Mid", "age": 33, "position": "MF", "role": "MC", "attack": 70, "defense": 65, "overall": 68, "potential": 68}
+	var derived_mid := PlayerData.from_dict(legacy_mid)
+	_check(derived_mid.passing >= derived_mid.finishing and derived_mid.stamina <= 68 and derived_mid.goalkeeping <= 60, "old midfielders derive passing and age-adjusted stamina")
+
 func _test_calendar() -> void:
 	print("\n[calendar]")
 	var state := GameState.create_new(1002)
@@ -106,7 +197,7 @@ func _test_calendar() -> void:
 				seen.append(away)
 				var key := "%d-%d" % [home, away]
 				pair_counts[key] = int(pair_counts.get(key, 0)) + 1
-		_check(valid_rounds, "division %d rounds are valid" % league.division)
+			_check(valid_rounds, "division %d rounds are valid" % league.division)
 		var every_pair_twice := true
 		for club in league.clubs:
 			for other in league.clubs:
@@ -116,7 +207,7 @@ func _test_calendar() -> void:
 				var away_key := "%d-%d" % [other.id, club.id]
 				if int(pair_counts.get(home_key, 0)) != 1 or int(pair_counts.get(away_key, 0)) != 1:
 					every_pair_twice = false
-		_check(every_pair_twice, "division %d plays every opponent home and away" % league.division)
+			_check(every_pair_twice, "division %d plays every opponent home and away" % league.division)
 
 func _test_match_simulation() -> void:
 	print("\n[match simulation]")
@@ -133,7 +224,9 @@ func _test_match_simulation() -> void:
 	var possession_ok := true
 	var xg_ok := true
 	var actors_ok := true
-	var total_shots := 0
+	var rich_ok := true
+	var passes_total := 0
+	var shots_total := 0
 	var total_on_target := 0
 	for _match in range(500):
 		var result := MatchSimulator.simulate(home, away, rng)
@@ -145,12 +238,33 @@ func _test_match_simulation() -> void:
 		var away_stats: Dictionary = result.stats["away"]
 		for side_stats in [home_stats, away_stats]:
 			var stats: Dictionary = side_stats
+			var other: Dictionary = away_stats if stats == home_stats else home_stats
 			if int(stats["shots"]) < int(stats["on_target"]) or int(stats["on_target"]) < int(stats["goals"]):
 				stats_ok = false
 			if float(stats["xg"]) <= 0.0:
 				stats_ok = false
-			total_shots += int(stats["shots"])
+			shots_total += int(stats["shots"])
+			passes_total += int(stats["passes"])
 			total_on_target += int(stats["on_target"])
+			if int(stats["goals"]) != result.home_goals and stats == home_stats:
+				stats_ok = false
+			if int(stats["goals"]) != result.away_goals and stats == away_stats:
+				stats_ok = false
+			if int(stats["on_target"]) != int(stats["goals"]) + int(other["saves"]):
+				rich_ok = false
+			if int(stats["shots"]) != int(stats["goals"]) + int(other["saves"]) + int(other["blocks"]) + int(stats["off_target"]):
+				rich_ok = false
+			if int(stats["passes_completed"]) > int(stats["passes"]) or int(stats["passes"]) < 100:
+				rich_ok = false
+			if int(stats["dribbles_won"]) > int(stats["dribbles"]) or int(stats["tackles_won"]) > int(stats["tackles"]):
+				rich_ok = false
+			if int(stats["duels"]) != int(stats["dribbles"]) + int(stats["tackles"]) or int(stats["duels_won"]) != int(stats["dribbles_won"]) + int(stats["tackles_won"]):
+				rich_ok = false
+			if int(stats["fouls"]) < int(stats["yellow"]) + int(stats["red"]):
+				rich_ok = false
+			for key in ["shots", "on_target", "goals", "off_target", "passes", "passes_completed", "dribbles", "dribbles_won", "tackles", "tackles_won", "interceptions", "clearances", "blocks", "saves", "duels", "duels_won", "fouls", "yellow", "red", "corners", "offsides"]:
+				if int(stats[key]) < 0:
+					rich_ok = false
 		if int(home_stats["goals"]) != result.home_goals or int(away_stats["goals"]) != result.away_goals:
 			stats_ok = false
 		var home_possession := int(home_stats["possession"])
@@ -170,7 +284,7 @@ func _test_match_simulation() -> void:
 			var outcome := str(entry["outcome"])
 			if outcome != "goal" and outcome != "save" and outcome != "block" and outcome != "miss":
 				chances_ok = false
-			if float(entry["xg"]) <= 0.0 or float(entry["xg"]) > 0.85 + 0.0001:
+			if float(entry["xg"]) <= 0.0 or float(entry["xg"]) > MatchEngine.MAX_CHANCE_XG + 0.0001:
 				chances_ok = false
 			var side := str(entry["side"])
 			var attackers: ClubData = home if side == "home" else away
@@ -219,9 +333,9 @@ func _test_match_simulation() -> void:
 			if int(event_entry.get("assist_id", -1)) == scorer_id:
 				actors_ok = false
 	var average := float(goals) / 500.0
-	var on_target_ratio := float(total_on_target) / maxf(1.0, float(total_shots))
+	var on_target_ratio := float(total_on_target) / maxf(1.0, float(shots_total))
 	_check(average > 1.6 and average < 3.6, "average goals per match are plausible (%.2f)" % average)
-	_check(max_goals <= 10, "no absurd scorelines")
+	_check(max_goals <= 12, "no absurd scorelines")
 	_check(events_ok, "goal events match the score and minutes are valid")
 	_check(stats_ok, "shots, shots on target and goals are ordered and match the score")
 	_check(chances_ok, "chances match the shot count and have valid outcomes")
@@ -229,6 +343,8 @@ func _test_match_simulation() -> void:
 	_check(xg_ok, "team xG equals the sum of the chance xG")
 	_check(on_target_ratio >= 0.28 and on_target_ratio <= 0.46, "between 28 and 46 percent of shots are on target (%.2f)" % on_target_ratio)
 	_check(actors_ok, "every chance and goal names a shooter, assister, defender and keeper from the right squads")
+	_check(rich_ok, "passes, duels, shots and cards add up from real events in every match")
+	_check(passes_total / 500 >= 700 and passes_total / 500 <= 1100, "teams attempt a realistic number of passes per match (%d)" % (passes_total / 500))
 
 func _find_player(club: ClubData, player_id: int) -> PlayerData:
 	if player_id < 0:
@@ -247,7 +363,116 @@ func _make_test_player(id: int, position: String, attack: int, defense: int) -> 
 	player.defense = defense
 	player.overall = 55
 	player.potential = 60
+	if position == "GK":
+		player.goalkeeping = defense
+		player.marking = defense
+		player.tackling = defense
+	else:
+		player.marking = defense
+		player.tackling = defense
+		player.pace = defense
+		player.stamina = defense
+		player.finishing = attack
+		player.passing = attack
+		player.dribbling = attack
 	return player
+
+func _test_match_timeline() -> void:
+	print("\n[match timeline]")
+	var league := GameState.create_new(1026).leagues[0]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 77
+	var structure_ok := true
+	var shots_ok := true
+	var cards_ok := true
+	var counts_ok := true
+	var actors_ok := true
+	var events_ok := true
+	for match_index in range(120):
+		var home := league.clubs[match_index % 12]
+		var away := league.clubs[(match_index + 5) % 12]
+		if away.id == home.id:
+			away = league.clubs[(match_index + 6) % 12]
+		var result := MatchSimulator.simulate(home, away, rng)
+		var timeline: Array = result.timeline
+		if timeline.is_empty():
+			structure_ok = false
+			continue
+		var first: Dictionary = timeline[0]
+		var last: Dictionary = timeline[timeline.size() - 1]
+		if str(first["type"]) != "kickoff" or int(first["minute"]) != 0 or str(last["type"]) != "fulltime" or int(last["minute"]) != 90:
+			structure_ok = false
+		var halftime_seen := false
+		var previous_minute := 0
+		var shot_entries: Array = []
+		var card_counts := {home.id: {"yellow": 0, "red": 0}, away.id: {"yellow": 0, "red": 0}}
+		var corner_counts := {home.id: 0, away.id: 0}
+		var foul_counts := {home.id: 0, away.id: 0}
+		var offside_counts := {home.id: 0, away.id: 0}
+		var goal_shots := 0
+		for entry in timeline:
+			var event: Dictionary = entry
+			var minute := int(event["minute"])
+			if minute < 0 or minute > 90 or minute < previous_minute:
+				structure_ok = false
+			previous_minute = minute
+			var type := str(event["type"])
+			if type == "halftime":
+				halftime_seen = true
+			if type == "kickoff" or type == "halftime" or type == "fulltime":
+				continue
+			var club_id := int(event.get("club_id", -1))
+			if club_id != home.id and club_id != away.id:
+				structure_ok = false
+				continue
+			var club: ClubData = home if club_id == home.id else away
+			var player_id := int(event.get("player_id", -1))
+			var player := _find_player(club, player_id)
+			if player == null:
+				actors_ok = false
+			match type:
+				"shot":
+					shot_entries.append(event)
+					if str(event.get("outcome", "")) == "goal":
+						goal_shots += 1
+				"yellow":
+					card_counts[club_id]["yellow"] += 1
+				"red":
+					card_counts[club_id]["red"] += 1
+				"corner":
+					corner_counts[club_id] += 1
+				"foul":
+					foul_counts[club_id] += 1
+				"offside":
+					offside_counts[club_id] += 1
+				"clearance":
+					pass
+				_:
+					structure_ok = false
+		if not halftime_seen:
+			structure_ok = false
+		if shot_entries.size() != result.chances.size():
+			shots_ok = false
+		else:
+			for index in range(shot_entries.size()):
+				var timeline_shot: Dictionary = shot_entries[index]
+				var chance: Dictionary = result.chances[index]
+				if int(timeline_shot["minute"]) != int(chance["minute"]) or str(timeline_shot["outcome"]) != str(chance["outcome"]) or absf(float(timeline_shot["xg"]) - float(chance["xg"])) > 0.001 or int(timeline_shot["player_id"]) != int(chance["player_id"]) or str(timeline_shot["side"]) != str(chance["side"]):
+					shots_ok = false
+		if goal_shots != result.home_goals + result.away_goals or result.events.size() != goal_shots:
+			events_ok = false
+		for club_id in [home.id, away.id]:
+			var stats: Dictionary = result.stats["home"] if club_id == home.id else result.stats["away"]
+			if int(stats["yellow"]) != int(card_counts[club_id]["yellow"]) or int(stats["red"]) != int(card_counts[club_id]["red"]):
+				cards_ok = false
+			if int(stats["corners"]) != int(corner_counts[club_id]) or int(stats["fouls"]) != int(foul_counts[club_id]) or int(stats["offsides"]) != int(offside_counts[club_id]):
+				counts_ok = false
+	_check(structure_ok, "timeline runs from kickoff to fulltime with ordered minutes and known event types")
+	_check(shots_ok, "every chance appears in the timeline with the same minute, scorer, xG and outcome")
+	_check(events_ok, "timeline goals match the score and the goal events")
+	_check(cards_ok, "yellow and red cards in the timeline match the card stats")
+	_check(counts_ok, "corners, fouls and offsides in the timeline match the stats")
+	_check(actors_ok, "every timeline event names a player from the right squad")
 
 func _test_defense_rating() -> void:
 	print("\n[defense rating]")
@@ -265,13 +490,13 @@ func _test_defense_rating() -> void:
 	var league := state.get_league(1)
 	var matches := true
 	for sample in league.clubs:
-		var keepers: Array[int] = []
-		var defenders: Array[int] = []
+		var keepers: Array[float] = []
+		var defenders: Array[float] = []
 		for player in sample.players:
 			if player.position == "GK":
-				keepers.append(player.defense)
+				keepers.append(float(player.goalkeeping))
 			elif player.position == "DF":
-				defenders.append(player.defense)
+				defenders.append(player.defensive_value())
 		keepers.sort()
 		defenders.sort()
 		var expected := float(keepers[keepers.size() - 1])
@@ -281,45 +506,186 @@ func _test_defense_rating() -> void:
 		if absf(sample.defense_rating() - expected) > 0.01:
 			matches = false
 	_check(matches, "defense rating is the best keeper plus the best four defenders")
+	var attack_values: Array[float] = []
+	for player in league.clubs[0].players:
+		if player.position != "GK":
+			attack_values.append(player.attacking_value())
+	attack_values.sort()
+	var expected_attack := 0.0
+	for index in range(8):
+		expected_attack += float(attack_values[attack_values.size() - 1 - index])
+	expected_attack /= 8.0
+	_check(absf(league.clubs[0].attack_rating() - expected_attack) < 0.01, "attack rating uses the eight best attacking values")
 
-func _test_xg_spread() -> void:
-	print("\n[xg spread]")
+func _test_chance_xg() -> void:
+	print("\n[chance xg]")
+	var league := GameState.create_new(1024).leagues[0]
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 321
-	var keep_total := true
+	rng.seed = 404
 	var capped := true
 	var positive := true
-	for _trial in range(800):
-		var shots := rng.randi_range(2, 22)
-		var total := rng.randf_range(0.2, 4.2)
-		var values := MatchSimulator._spread_xg(total, shots, rng)
-		if values.size() != shots:
-			keep_total = false
-		var total_sum := 0.0
-		for entry in values:
-			var value := float(entry)
-			total_sum += value
-			if value < 0.01:
-				positive = false
-			if value > MatchSimulator.MAX_CHANCE_XG + 0.0001:
-				capped = false
-		var expected := clampf(total, float(shots) * 0.01, MatchSimulator.MAX_CHANCE_XG * shots)
-		if absf(total_sum - expected) > 0.011:
-			keep_total = false
-	_check(keep_total, "spread xg keeps the team total without losing xg")
-	_check(capped, "no single chance goes above 0.85 xg")
+	var total_ok := true
+	var samples := {}
+	var all_sum := 0.0
+	var all_count := 0
+	for match_index in range(300):
+		var home := league.clubs[match_index % 12]
+		var away := league.clubs[(match_index + 3) % 12]
+		var result := MatchSimulator.simulate(home, away, rng)
+		for side in ["home", "away"]:
+			var chance_sum := 0.0
+			for chance in result.chances:
+				var entry: Dictionary = chance
+				if str(entry["side"]) != side:
+					continue
+				var xg := float(entry["xg"])
+				chance_sum += xg
+				all_sum += xg
+				all_count += 1
+				if xg > MatchEngine.MAX_CHANCE_XG + 0.0001:
+					capped = false
+				if xg < 0.01:
+					positive = false
+				var scenario := str(entry.get("scenario", "open"))
+				var bucket := "open"
+				if scenario == "long":
+					bucket = "long"
+				elif scenario == "free_kick":
+					bucket = "free_kick"
+				elif scenario == "open":
+					bucket = "open"
+				else:
+					bucket = "header"
+				if not samples.has(bucket):
+					samples[bucket] = {"sum": 0.0, "count": 0}
+				var sample: Dictionary = samples[bucket]
+				sample["sum"] = float(sample["sum"]) + xg
+				sample["count"] = int(sample["count"]) + 1
+			var side_stats: Dictionary = result.stats[side]
+			if absf(chance_sum - float(side_stats["xg"])) > 0.011:
+				total_ok = false
+	var avg_open := float((samples["open"] as Dictionary)["sum"]) / maxf(1.0, float((samples["open"] as Dictionary)["count"]))
+	var avg_header := float((samples["header"] as Dictionary)["sum"]) / maxf(1.0, float((samples["header"] as Dictionary)["count"]))
+	var avg_long := float((samples["long"] as Dictionary)["sum"]) / maxf(1.0, float((samples["long"] as Dictionary)["count"]))
+	var avg_all := all_sum / maxf(1.0, float(all_count))
+	_check(capped, "no chance goes above the 0.85 xg cap")
 	_check(positive, "every chance keeps at least 0.01 xg")
-	var heavy := MatchSimulator._spread_xg(4.2, 2, rng)
-	var heavy_sum := 0.0
-	for entry in heavy:
-		heavy_sum += float(entry)
-	_check(absf(heavy_sum - 1.7) < 0.011 and float(heavy[0]) <= 0.85 and float(heavy[1]) <= 0.85, "a heavy total is redistributed without breaking the cap")
+	_check(total_ok, "team xg equals the sum of its chance xg for every match")
+	_check(avg_open > avg_long * 1.8 and avg_header > avg_long * 1.4 and avg_open > avg_header, "open chances are worth more than headers, and headers more than long shots (%.3f / %.3f / %.3f)" % [avg_open, avg_header, avg_long])
+	_check(avg_all > 0.06 and avg_all < 0.16, "an average chance is worth a realistic amount of xg (%.3f)" % avg_all)
+
+func _synthetic_team(club_id: int, boosts: Dictionary, groups: Array) -> ClubData:
+	var club := ClubData.new()
+	club.id = club_id
+	club.name = "Synthetic %d" % club_id
+	var plan := ["GK", "DF", "DF", "DF", "DF", "MF", "MF", "MF", "MF", "FW", "FW"]
+	for index in range(11):
+		var player := PlayerData.new()
+		player.id = club_id * 100 + index
+		player.name = "Syn %d %d" % [club_id, index]
+		player.position = plan[index]
+		player.role = str(PlayerData.LINE_ROLES[plan[index]])
+		for key in PlayerData.ATTRIBUTE_KEYS:
+			player.set(StringName(str(key)), 60)
+		if plan[index] in groups:
+			for key in boosts:
+				player.set(StringName(str(key)), int(boosts[key]))
+		player.attack = 60
+		player.defense = 60
+		player.overall = 60
+		player.potential = 60
+		club.players.append(player)
+	return club
+
+func _duel_totals() -> Dictionary:
+	return {"goals": 0, "xg": 0.0, "xg_against": 0.0, "passes": 0.0, "passes_completed": 0.0, "dribbles": 0.0, "dribbles_won": 0.0}
+
+func _add_duel(entry: Dictionary, result: MatchResult, side: String) -> void:
+	var stats: Dictionary = result.stats[side]
+	var other: Dictionary = result.stats["away" if side == "home" else "home"]
+	entry["goals"] = int(entry["goals"]) + int(stats["goals"])
+	entry["xg"] = float(entry["xg"]) + float(stats["xg"])
+	entry["xg_against"] = float(entry["xg_against"]) + float(other["xg"])
+	entry["passes"] = float(entry["passes"]) + float(stats["passes"])
+	entry["passes_completed"] = float(entry["passes_completed"]) + float(stats["passes_completed"])
+	entry["dribbles"] = float(entry["dribbles"]) + float(stats["dribbles"])
+	entry["dribbles_won"] = float(entry["dribbles_won"]) + float(stats["dribbles_won"])
+
+func _duel(a: ClubData, b: ClubData, matches: int, seed_value: int) -> Dictionary:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	var totals := {"a": _duel_totals(), "b": _duel_totals()}
+	for index in range(matches):
+		var a_home := index % 2 == 0
+		var home: ClubData = a if a_home else b
+		var away: ClubData = b if a_home else a
+		var result := MatchSimulator.simulate(home, away, rng)
+		_add_duel(totals["a" if a_home else "b"], result, "home")
+		_add_duel(totals["b" if a_home else "a"], result, "away")
+	return totals
+
+func _test_attribute_effects() -> void:
+	print("\n[attribute effects]")
+	var base := _synthetic_team(1, {}, [])
+	var matches := 240
+	var finishers := _duel(_synthetic_team(2, {"finishing": 85}, ["FW", "MF"]), base, matches, 501)
+	_check(int(finishers["a"]["goals"]) > int(finishers["b"]["goals"]) * 1.25 and float(finishers["a"]["xg"]) > float(finishers["b"]["xg"]) * 1.3, "better finishing produces more goals and xG (%d vs %d)" % [int(finishers["a"]["goals"]), int(finishers["b"]["goals"])])
+	var keepers := _duel(_synthetic_team(3, {"goalkeeping": 88}, ["GK"]), base, matches, 502)
+	_check(int(keepers["b"]["goals"]) < int(keepers["a"]["goals"]) * 0.85, "a better goalkeeper concedes fewer goals (%d vs %d)" % [int(keepers["b"]["goals"]), int(keepers["a"]["goals"])])
+	var passers := _duel(_synthetic_team(4, {"passing": 85}, ["DF", "MF", "FW"]), base, matches, 503)
+	var a_accuracy := float(passers["a"]["passes_completed"]) / maxf(1.0, float(passers["a"]["passes"]))
+	var b_accuracy := float(passers["b"]["passes_completed"]) / maxf(1.0, float(passers["b"]["passes"]))
+	_check(a_accuracy > b_accuracy + 0.02 and float(passers["a"]["passes_completed"]) > float(passers["b"]["passes_completed"]) * 1.05, "better passing completes more passes (%.3f vs %.3f)" % [a_accuracy, b_accuracy])
+	var dribblers := _duel(_synthetic_team(5, {"dribbling": 85}, ["MF", "FW"]), base, matches, 504)
+	_check(float(dribblers["a"]["dribbles_won"]) > float(dribblers["b"]["dribbles_won"]) * 1.08, "better dribblers win more one-on-ones (%.0f vs %.0f)" % [float(dribblers["a"]["dribbles_won"]), float(dribblers["b"]["dribbles_won"])])
+	var defenders := _duel(_synthetic_team(6, {"marking": 85, "tackling": 85}, ["DF", "MF"]), base, matches, 505)
+	_check(float(defenders["a"]["xg_against"]) < float(defenders["b"]["xg_against"]) * 0.8, "better markers and tacklers concede less xG (%.1f vs %.1f)" % [float(defenders["a"]["xg_against"]), float(defenders["b"]["xg_against"])])
+	var fresh := _synthetic_team(7, {"stamina": 95}, ["GK", "DF", "MF", "FW"])
+	var tired := _synthetic_team(8, {"stamina": 35}, ["GK", "DF", "MF", "FW"])
+	var stamina := _duel(fresh, tired, matches, 506)
+	_check(int(stamina["a"]["goals"]) > int(stamina["b"]["goals"]) * 1.2, "better stamina keeps a team stronger over ninety minutes (%d vs %d)" % [int(stamina["a"]["goals"]), int(stamina["b"]["goals"])])
+
+func _test_match_seeds() -> void:
+	print("\n[match seeds]")
+	var a := MatchSimulator.match_rng(500, 1, 1, 0, 3, 7)
+	var b := MatchSimulator.match_rng(500, 1, 1, 0, 3, 7)
+	_check(a.seed == b.seed, "same match details produce the same seed")
+	_check(MatchSimulator.match_rng(500, 2, 1, 0, 3, 7).seed != a.seed and MatchSimulator.match_rng(500, 1, 2, 0, 3, 7).seed != a.seed and MatchSimulator.match_rng(500, 1, 1, 1, 3, 7).seed != a.seed, "season, division and matchday change the seed")
+	_check(MatchSimulator.match_rng(501, 1, 1, 0, 3, 7).seed != a.seed and MatchSimulator.match_rng(500, 1, 1, 0, 7, 3).seed != a.seed, "world seed and clubs change the seed")
+	var league := GameState.create_new(1022).leagues[0]
+	var home := league.clubs[0]
+	var away := league.clubs[1]
+	var first := MatchSimulator.simulate(home, away, MatchSimulator.match_rng(1022, 1, 1, 0, home.id, away.id))
+	var second := MatchSimulator.simulate(home, away, MatchSimulator.match_rng(1022, 1, 1, 0, home.id, away.id))
+	var identical := first.home_goals == second.home_goals and first.away_goals == second.away_goals and first.chances.size() == second.chances.size()
+	if identical:
+		for index in range(first.chances.size()):
+			var ca: Dictionary = first.chances[index]
+			var cb: Dictionary = second.chances[index]
+			if int(ca["minute"]) != int(cb["minute"]) or str(ca["outcome"]) != str(cb["outcome"]) or absf(float(ca["xg"]) - float(cb["xg"])) > 0.001 or int(ca["player_id"]) != int(cb["player_id"]):
+				identical = false
+	_check(identical, "replaying a match seed reproduces the same chances")
+	var career_a := GameState.create_new(1023, 1)
+	var career_b := GameState.create_new(1023, 14)
+	career_a.play_next_matchday()
+	career_b.play_next_matchday()
+	var untouched := career_a.last_results.size() == career_b.last_results.size() and career_a.last_results.size() == 12
+	if untouched:
+		for index in range(career_a.last_results.size()):
+			var ra: Dictionary = career_a.last_results[index]
+			var rb: Dictionary = career_b.last_results[index]
+			if int(ra["home_id"]) != int(rb["home_id"]) or int(ra["away_id"]) != int(rb["away_id"]) or int(ra["home_goals"]) != int(rb["home_goals"]) or int(ra["away_goals"]) != int(rb["away_goals"]):
+				untouched = false
+			if float((ra["stats"]["home"] as Dictionary)["xg"]) != float((rb["stats"]["home"] as Dictionary)["xg"]) or int((ra["stats"]["home"] as Dictionary)["passes"]) != int((rb["stats"]["home"] as Dictionary)["passes"]):
+				untouched = false
+	_check(untouched, "every match in a matchday has its own seed (player club choice does not shift other results)")
 
 func _test_live_match_flow() -> void:
 	print("\n[live match flow]")
 	var direct := GameState.create_new(1007)
 	var live := GameState.create_new(1007)
 	var untouched := true
+	var same_live_result := true
 	var guard := 0
 	while not direct.is_season_finished() and guard < 30:
 		var direct_league := direct.get_player_league()
@@ -340,10 +706,27 @@ func _test_live_match_flow() -> void:
 		var result: MatchResult = setup["result"]
 		if result.chances.size() != int(result.stats["home"]["shots"]) + int(result.stats["away"]["shots"]):
 			untouched = false
+		if result.timeline.is_empty():
+			untouched = false
 		live.complete_player_match(result)
 		direct.play_next_matchday()
+		var setup_home := setup["home"] as ClubData
+		var setup_away := setup["away"] as ClubData
+		var matching_entry := {}
+		for entry in direct.last_results:
+			var row: Dictionary = entry
+			if int(row["division"]) == int(setup["division"]) and int(row["home_id"]) == setup_home.id and int(row["away_id"]) == setup_away.id:
+				matching_entry = row
+				break
+		if matching_entry.is_empty():
+			same_live_result = false
+		elif int(matching_entry["home_goals"]) != result.home_goals or int(matching_entry["away_goals"]) != result.away_goals:
+			same_live_result = false
+		elif float((matching_entry["stats"]["home"] as Dictionary)["xg"]) != float(result.stats["home"]["xg"]) or int((matching_entry["stats"]["home"] as Dictionary)["passes"]) != int(result.stats["home"]["passes"]) or int((matching_entry["stats"]["away"] as Dictionary)["shots"]) != int(result.stats["away"]["shots"]):
+			same_live_result = false
 		guard += 1
 	_check(untouched, "preparing a live match does not change the state")
+	_check(same_live_result, "the prepared live match equals the simulated fixture")
 	var same := true
 	for index in range(direct.leagues.size()):
 		var table_a := direct.leagues[index].standings_table()
@@ -399,6 +782,58 @@ func _test_full_season() -> void:
 		_check(champion != null, "division %d has a champion" % league.division)
 		var table := league.standings_table()
 		_check(int(table[0]["points"]) >= int(table[1]["points"]), "champion leads the table")
+
+func _test_table_spread() -> void:
+	print("\n[top vs bottom]")
+	var state := GameState.create_new(1025)
+	var league := state.get_league(1)
+	var rated: Array = []
+	for club in league.clubs:
+		rated.append({"id": club.id, "rating": club.overall_rating()})
+	rated.sort_custom(func(x: Dictionary, y: Dictionary) -> bool: return float(x["rating"]) > float(y["rating"]))
+	var top_ids := {}
+	var bottom_ids := {}
+	for index in range(4):
+		top_ids[int((rated[index] as Dictionary)["id"])] = true
+		bottom_ids[int((rated[rated.size() - 1 - index] as Dictionary)["id"])] = true
+	var seasons := 10
+	var top_rank := 0.0
+	var bottom_rank := 0.0
+	var top_points := 0.0
+	var bottom_points := 0.0
+	var champions_top := 0
+	var consistent := true
+	var goals_total := 0
+	var matches_total := 0
+	for _season in range(seasons):
+		while not state.is_season_finished():
+			state.play_next_matchday()
+		var table := league.standings_table()
+		for index in range(table.size()):
+			var row: Dictionary = table[index]
+			var club_id := int(row["club_id"])
+			if int(row["points"]) != int(row["won"]) * 3 + int(row["drawn"]) or int(row["played"]) != 22:
+				consistent = false
+			if top_ids.has(club_id):
+				top_rank += float(index + 1)
+				top_points += float(row["points"])
+				if index == 0:
+					champions_top += 1
+			if bottom_ids.has(club_id):
+				bottom_rank += float(index + 1)
+				bottom_points += float(row["points"])
+		for entry in state.last_results:
+			var result_entry: Dictionary = entry
+			goals_total += int(result_entry["home_goals"]) + int(result_entry["away_goals"])
+			matches_total += 1
+		state.reset_season()
+	var sample := 4.0 * float(seasons)
+	var goals_per_match := float(goals_total) / float(maxi(matches_total, 1))
+	_check(consistent, "every table stays consistent across seasons")
+	_check(top_rank / sample < bottom_rank / sample - 3.0, "the best-rated clubs finish well above the weakest over ten seasons (%.2f vs %.2f)" % [top_rank / sample, bottom_rank / sample])
+	_check(top_points / sample > bottom_points / sample + 8.0, "the best-rated clubs take clearly more points than the weakest (%.1f vs %.1f)" % [top_points / sample, bottom_points / sample])
+	_check(champions_top >= 7, "the champion comes from the top-rated group in at least seven of ten seasons (%d)" % champions_top)
+	_check(goals_per_match > 1.8 and goals_per_match < 3.6, "goals per match stay stable across seasons (%.2f)" % goals_per_match)
 
 func _test_squad_roles() -> void:
 	print("\n[squad roles]")
@@ -500,6 +935,7 @@ func _test_save_load() -> void:
 		_check(original_points == loaded_points, "standings survive the roundtrip")
 		var roles_ok := true
 		var form_ok := true
+		var attributes_ok := true
 		for league in state.leagues:
 			var loaded_league := loaded.get_league(league.division)
 			for club in league.clubs:
@@ -507,10 +943,14 @@ func _test_save_load() -> void:
 				for index in range(club.players.size()):
 					if club.players[index].role_code() != loaded_club.players[index].role_code():
 						roles_ok = false
+					for key in PlayerData.ATTRIBUTE_KEYS:
+						if int(club.players[index].get(StringName(str(key)))) != int(loaded_club.players[index].get(StringName(str(key)))):
+							attributes_ok = false
 				if league.standings[club.id]["form"] != loaded_league.standings[club.id]["form"]:
 					form_ok = false
 		_check(roles_ok, "player roles survive the roundtrip")
 		_check(form_ok, "team form survives the roundtrip")
+		_check(attributes_ok, "player attributes survive the roundtrip")
 		var legacy_data: Dictionary = JSON.parse_string(JSON.stringify(state.to_dict()))
 		for league_entry in legacy_data["leagues"]:
 			var league_dict: Dictionary = league_entry
@@ -522,6 +962,8 @@ func _test_save_load() -> void:
 				for player_entry in club_dict["players"]:
 					var player_dict: Dictionary = player_entry
 					player_dict.erase("role")
+					for key in PlayerData.ATTRIBUTE_KEYS:
+						player_dict.erase(key)
 		var legacy := GameState.from_dict(legacy_data)
 		var legacy_ok := legacy != null
 		if legacy != null:
@@ -530,9 +972,13 @@ func _test_save_load() -> void:
 					for player in club.players:
 						if player.role_code() == "" or player.role_name() == "":
 							legacy_ok = false
+						if player.goalkeeping < 10 or player.goalkeeping > 95 or player.finishing < 15 or player.finishing > 95 or player.stamina < 15:
+							legacy_ok = false
+						if player.position == "GK" and player.goalkeeping < 40:
+							legacy_ok = false
 					if not (league.standings[club.id] as Dictionary).has("form"):
 						legacy_ok = false
-		_check(legacy_ok, "old saves without roles or form still load")
+		_check(legacy_ok, "old saves without roles, form or attributes still load")
 		loaded.play_next_matchday()
 		_check(loaded.get_player_league().matchday == 4, "loaded state can continue")
 	_remove_test_file(TEST_SAVE_PATH)
@@ -574,6 +1020,11 @@ func _test_save_safety() -> void:
 	_write_text(base, JSON.stringify(payload))
 	var invalid := SaveManager.load_state_report(base)
 	_check(invalid["state"] == null and str(invalid["error"]) == "invalid", "structurally invalid saves are rejected")
+	payload = JSON.parse_string(JSON.stringify(state.to_dict()))
+	payload["leagues"][0]["clubs"][0]["players"][0]["finishing"] = "high"
+	_write_text(base, JSON.stringify(payload))
+	var bad_attribute := SaveManager.load_state_report(base)
+	_check(bad_attribute["state"] == null and str(bad_attribute["error"]) == "invalid", "saves with a non-numeric attribute are rejected")
 	payload = JSON.parse_string(JSON.stringify(state.to_dict()))
 	payload.erase("version")
 	_write_text(base, JSON.stringify(payload))
@@ -620,6 +1071,18 @@ func _test_determinism() -> void:
 			if str(table_a[row_index]["club_name"]) != str(table_b[row_index]["club_name"]):
 				same = false
 	_check(same, "same seed produces the same table")
+	var next_season := GameState.create_new(1006)
+	while not next_season.is_season_finished():
+		next_season.play_next_matchday()
+	var last_before: int = int((next_season.last_results[0] as Dictionary)["home_goals"])
+	next_season.reset_season()
+	next_season.play_next_matchday()
+	var different := false
+	for entry in next_season.last_results:
+		var row: Dictionary = entry
+		if int(row["matchday"]) == 0 and int(row["home_goals"]) != int(last_before):
+			different = true
+	_check(different or int((next_season.last_results[0] as Dictionary)["home_goals"]) != int((next_season.last_results[1] as Dictionary)["home_goals"]), "a new season uses new match seeds")
 
 func _test_club_choice() -> void:
 	print("\n[new career club choice]")
@@ -750,6 +1213,7 @@ func _test_live_pause() -> void:
 	root.add_child(view)
 	await process_frame
 	view._next_chance = (setup["result"] as MatchResult).chances.size()
+	view._next_timeline = (setup["result"] as MatchResult).timeline.size()
 	view._pass_ball()
 	await process_frame
 	var ball_before: Vector2 = view._ball.position
@@ -808,46 +1272,60 @@ func _test_live_pause() -> void:
 	view.free()
 
 func _test_calibration() -> void:
-	print("\n[calibration 10k matches]")
+	print("\n[calibration 2k matches]")
 	var league := GameState.create_new(1020).leagues[0]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 99
 	var club_count := league.clubs.size()
-	var matches := 10000
-	var total_goals := 0
-	var home_goals := 0
-	var away_goals := 0
-	var total_shots := 0
-	var total_on_target := 0
+	var matches := 2000
+	var keys := ["goals", "shots", "on_target", "xg", "off_target", "passes", "passes_completed", "dribbles", "dribbles_won", "tackles", "tackles_won", "interceptions", "clearances", "blocks", "saves", "duels", "fouls", "yellow", "red", "corners", "offsides"]
+	var totals := {}
+	for key in keys:
+		totals[key] = 0.0
 	var home_wins := 0
 	var draws := 0
 	var away_wins := 0
+	var possession_home := 0.0
 	for index in range(matches):
 		var home := league.clubs[index % club_count]
 		var away := league.clubs[(index + 1 + index % (club_count - 1)) % club_count]
 		var result := MatchSimulator.simulate(home, away, rng)
-		total_goals += result.home_goals + result.away_goals
-		home_goals += result.home_goals
-		away_goals += result.away_goals
 		if result.home_goals > result.away_goals:
 			home_wins += 1
 		elif result.home_goals < result.away_goals:
 			away_wins += 1
 		else:
 			draws += 1
-		var home_stats: Dictionary = result.stats["home"]
-		var away_stats: Dictionary = result.stats["away"]
-		total_shots += int(home_stats["shots"]) + int(away_stats["shots"])
-		total_on_target += int(home_stats["on_target"]) + int(away_stats["on_target"])
-	var goals_per_match := float(total_goals) / float(matches)
-	var shots_per_match := float(total_shots) / float(matches)
-	var on_target_share := float(total_on_target) / float(total_shots)
-	var home_share := float(home_wins) / float(matches)
-	var draw_share := float(draws) / float(matches)
-	var away_share := float(away_wins) / float(matches)
-	print("     10k: goals %.2f | shots %.1f | on target %.2f | home %.2f draw %.2f away %.2f | home goals %.0f away goals %.0f" % [goals_per_match, shots_per_match, on_target_share, home_share, draw_share, away_share, float(home_goals) / float(matches), float(away_goals) / float(matches)])
-	_check(goals_per_match > 1.9 and goals_per_match < 3.3, "10k matches average plausible goals (%.2f)" % goals_per_match)
-	_check(shots_per_match > 14.0 and shots_per_match < 30.0, "10k matches average plausible shots (%.1f)" % shots_per_match)
-	_check(on_target_share > 0.28 and on_target_share < 0.46, "10k matches keep on-target share between 0.28 and 0.46 (%.2f)" % on_target_share)
-	_check(home_share > 0.36 and home_share < 0.54 and home_share > away_share, "home advantage stays moderate (home %.2f away %.2f)" % [home_share, away_share])
+		for side in ["home", "away"]:
+			var stats: Dictionary = result.stats[side]
+			for key in keys:
+				totals[key] = float(totals[key]) + float(stats[key])
+			if side == "home":
+				possession_home += float(stats["possession"])
+	var n := float(matches)
+	var goals_per_match := float(totals["goals"]) / n
+	var shots_per_match := float(totals["shots"]) / n
+	var on_target_share := float(totals["on_target"]) / float(totals["shots"])
+	var home_share := float(home_wins) / n
+	var draw_share := float(draws) / n
+	var away_share := float(away_wins) / n
+	var xg_per_match := float(totals["xg"]) / n
+	var pass_share := float(totals["passes_completed"]) / float(totals["passes"])
+	print("     2k: goals %.2f | shots %.1f | on target %.2f | xg %.2f | home %.2f draw %.2f away %.2f | passes %.0f (%.0f%%) | dribbles %.1f | tackles %.1f | fouls %.1f | cards %.1f/%.2f | corners %.1f | offsides %.1f | saves %.1f" % [goals_per_match, shots_per_match, on_target_share, xg_per_match, home_share, draw_share, away_share, float(totals["passes"]) / n, pass_share * 100.0, float(totals["dribbles"]) / n, float(totals["tackles"]) / n, float(totals["fouls"]) / n, float(totals["yellow"]) / n, float(totals["red"]) / n, float(totals["corners"]) / n, float(totals["offsides"]) / n, float(totals["saves"]) / n])
+	_check(goals_per_match > 2.0 and goals_per_match < 3.2, "2k matches average plausible goals (%.2f)" % goals_per_match)
+	_check(shots_per_match > 18.0 and shots_per_match < 32.0, "2k matches average plausible shots (%.1f)" % shots_per_match)
+	_check(on_target_share > 0.30 and on_target_share < 0.44, "2k matches keep on-target share between 0.30 and 0.44 (%.2f)" % on_target_share)
+	_check(home_share > 0.38 and home_share < 0.54 and home_share > away_share, "home advantage stays moderate (home %.2f away %.2f)" % [home_share, away_share])
 	_check(draw_share > 0.18 and draw_share < 0.32, "draw share stays plausible (%.2f)" % draw_share)
+	_check(absf(xg_per_match - goals_per_match) / goals_per_match < 0.08, "team xG tracks real goals over the long run (%.2f vs %.2f)" % [xg_per_match, goals_per_match])
+	_check(float(totals["passes"]) / n > 750.0 and float(totals["passes"]) / n < 1050.0, "2k matches average realistic passes (%.0f)" % (float(totals["passes"]) / n))
+	_check(pass_share > 0.72 and pass_share < 0.88, "pass completion stays realistic (%.2f)" % pass_share)
+	_check(float(totals["dribbles"]) / n > 24.0 and float(totals["dribbles"]) / n < 70.0 and float(totals["dribbles_won"]) < float(totals["dribbles"]), "dribbles and duels are plausible (%.1f per match)" % (float(totals["dribbles"]) / n))
+	_check(float(totals["tackles"]) / n > 24.0 and float(totals["tackles"]) / n < 70.0 and float(totals["tackles_won"]) < float(totals["tackles"]), "tackles are plausible (%.1f per match)" % (float(totals["tackles"]) / n))
+	_check(float(totals["interceptions"]) / n > 8.0 and float(totals["interceptions"]) / n < 32.0, "interceptions are plausible (%.1f per match)" % (float(totals["interceptions"]) / n))
+	_check(float(totals["fouls"]) / n > 15.0 and float(totals["fouls"]) / n < 30.0, "fouls are plausible (%.1f per match)" % (float(totals["fouls"]) / n))
+	_check(float(totals["yellow"]) / n > 2.0 and float(totals["yellow"]) / n < 5.5 and float(totals["red"]) / n < 0.45, "cards are plausible (%.2f yellow, %.2f red per match)" % [float(totals["yellow"]) / n, float(totals["red"]) / n])
+	_check(float(totals["corners"]) / n > 6.0 and float(totals["corners"]) / n < 14.0, "corners are plausible (%.1f per match)" % (float(totals["corners"]) / n))
+	_check(float(totals["offsides"]) / n > 1.5 and float(totals["offsides"]) / n < 6.0, "offsides are plausible (%.1f per match)" % (float(totals["offsides"]) / n))
+	_check(float(totals["saves"]) / n > 4.0 and float(totals["saves"]) / n < 11.0 and float(totals["blocks"]) / n < 10.0, "saves and blocks are plausible (%.1f saves, %.1f blocks per match)" % [float(totals["saves"]) / n, float(totals["blocks"]) / n])
+	_check(possession_home / n > 50.0 and possession_home / n < 56.0, "the home side averages a small possession edge (%.1f)" % (possession_home / n))

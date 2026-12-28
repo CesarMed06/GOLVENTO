@@ -19,19 +19,25 @@ until a third division exists), a squad list with Spanish positions (POR, DFC, L
 LI, MCD, MC, MCO, MD, MI, DC, ED, EI), sorted by overall by default and also by
 position, age, attack, defense or name, with sort chips that show a pixel arrow for
 the active direction, a player sheet with a role chip, TITULAR or SUPLENTE in the
-header, MEDIA and POTENCIAL blocks and attribute bars (status from the best eleven by
+header, MEDIA and POTENCIAL blocks, eight attributes (finishing, passing, dribbling,
+tackling, marking, pace, stamina, goalkeeping) with role-weighted ratings and the
+attack, defense, overall and potential summary (status from the best eleven by
 overall in a 1-4-4-2), plus matchday results with crests and a per-match detail view
-with scorers, assists and stats. The live pixel match plays the engine's chances on a
-pixel pitch with 22 players in team lines, real pass flights and turnovers, one
-presser on the ball, a keeper that stays on his line, animated finishes with the
-shooter, assister, defender and keeper named by the engine, scorer and assist in the
-goal banner, a midfield restart after every chance, xG, live stats, sound effects, a
-pause that freezes passes, animations and the clock, and a full-time summary. Each
-world has 504 players with unique names.
+with scorers, assists and stats. Matches are played out by an event-based engine:
+possession by thirds, passes, through balls, crosses, dribbles, tackles,
+interceptions, clearances, fouls, cards, corners, offsides and shots with xG, and the
+player attributes change what happens on the pitch. The live pixel match plays the
+engine's chances and timeline on a pixel pitch with 22 players in team lines, real
+pass flights and turnovers, one presser on the ball, a keeper that stays on his line,
+animated finishes with the shooter, assister, defender and keeper named by the
+engine, a ticker with fouls, cards, corners and offsides, scorer and assist in the
+goal banner, a midfield restart after every chance, xG, corners, live stats, sound
+effects, a pause that freezes passes, animations and the clock, and a full-time
+summary with passes, accuracy, dribbles, tackles, fouls, corners, saves and cards.
+Each world has 504 players with unique names.
 
-Next: lineups, formations, tactics and substitutions; match events (cards, offsides,
-injuries) and a more realistic live match; transfers, finances, cups and Football
-Packs.
+Next: lineups, formations, tactics and substitutions; transfers, finances, cups and
+Football Packs.
 
 ## Tech stack
 
@@ -79,11 +85,13 @@ python tools/build_sfx.py
 godot --headless --path . -s tests/run_tests.gd
 ```
 
-121 checks: world generation with unique names, calendar, 500 simulated matches with
-stats, xG spread, defense rating, live match flow, live match pause, 10,000-match
-calibration, full season, squad roles, standings zones and form, save/load and save
-safety (backup recovery, corrupt and invalid files, migrations), determinism, club
-choice, career slots and migration, settings round-trip and squad sorting.
+239 checks: world generation with unique names, player attributes and role weights,
+calendar, 500 simulated matches with rich stats, match timeline, chance xG, attribute
+effects on results, per-match seeds, defense rating, live match flow, live match
+pause, 2,000-match calibration, ten-season top-vs-bottom spread, full season, squad
+roles, standings zones and form, save/load and save safety (backup recovery, corrupt
+and invalid files, migrations), determinism, club choice, career slots and migration,
+settings round-trip and squad sorting.
 
 ## License
 

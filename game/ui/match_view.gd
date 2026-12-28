@@ -35,6 +35,9 @@ const LINE_DEPTH_RANGE := [[0.03, 0.11], [0.16, 0.28], [0.25, 0.64], [0.34, 0.66
 const LINE_SHIFT := [0.20, 0.36, 0.40, 0.24]
 const LINE_WIDTH := [0.30, 0.50, 0.45, 0.32]
 const MIN_PLAYER_GAP := 50.0
+const TICKER_HOLD := 0.85
+const CARD_TICKER_HOLD := 1.15
+const RED_CARD_COLOR := Color("ff7a6b")
 
 var _setup: Dictionary
 var _home_club: ClubData
@@ -79,6 +82,8 @@ var _finished: bool = false
 var _halftime_done: bool = false
 var _freeze_timer: float = 0.0
 var _next_chance: int = 0
+var _next_timeline: int = 0
+var _ticker_hold: float = 0.0
 var _live_goals: Array[int] = [0, 0]
 var _live_stats: Dictionary = {}
 var _anim_time: float = 0.0
@@ -98,9 +103,10 @@ func _ready() -> void:
 	_matchday = int(_setup.get("matchday", 0))
 	_division_tag = "PRIMERA DIVISION" if int(_setup.get("division", 1)) == 1 else "SEGUNDA DIVISION"
 	_live_stats = {
-		"home": {"shots": 0, "on_target": 0, "goals": 0, "xg": 0.0},
-		"away": {"shots": 0, "on_target": 0, "goals": 0, "xg": 0.0},
+		"home": {"shots": 0, "on_target": 0, "goals": 0, "xg": 0.0, "corners": 0, "saves": 0},
+		"away": {"shots": 0, "on_target": 0, "goals": 0, "xg": 0.0, "corners": 0, "saves": 0},
 	}
+	_next_timeline = 0
 	_visual_rng.seed = 7919 + _matchday * 31 + _home_club.id * 7 + _away_club.id
 	_build()
 	_update_scoreboard()
@@ -118,6 +124,8 @@ func _process(delta: float) -> void:
 			_on_freeze_end()
 	if _paused:
 		return
+	if _ticker_hold > 0.0:
+		_ticker_hold -= delta
 	if _freeze_timer > 0.0:
 		return
 	_update_ball(delta)
@@ -131,6 +139,7 @@ func _process(delta: float) -> void:
 		_shown_minute = minute_now
 		_clock_label.text = "%d'" % minute_now
 	_process_chances()
+	_process_timeline()
 	if _freeze_timer > 0.0:
 		return
 	if not _halftime_done and _minute >= 45.0:
@@ -324,7 +333,7 @@ func _build_top_panel() -> void:
 
 func _build_ticker() -> void:
 	var row := HBoxContainer.new()
-	row.position = Vector2(12.0, 1014.0)
+	row.position = Vector2(12.0, 1004.0)
 	row.size = Vector2(696.0, 28.0)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 10)
@@ -341,8 +350,8 @@ func _build_ticker() -> void:
 func _build_stats_panel() -> void:
 	var panel := PanelContainer.new()
 	panel.add_theme_stylebox_override("panel", UiKit.panel_box(true, 14, 6))
-	panel.position = Vector2(8.0, 1046.0)
-	panel.size = Vector2(704.0, 144.0)
+	panel.position = Vector2(8.0, 1030.0)
+	panel.size = Vector2(704.0, 168.0)
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_scene.add_child(panel)
 	var column := VBoxContainer.new()
@@ -358,6 +367,7 @@ func _build_stats_panel() -> void:
 	_store_value_row("shots", _add_value_row(column, "TIROS"))
 	_store_value_row("on_target", _add_value_row(column, "A PUERTA"))
 	_store_value_row("xg", _add_value_row(column, "xG"))
+	_store_value_row("corners", _add_value_row(column, "CORNERS"))
 
 func _build_controls() -> void:
 	var row := HBoxContainer.new()
@@ -710,6 +720,48 @@ func _process_chances() -> void:
 		if _freeze_timer > 0.0:
 			break
 
+func _process_timeline() -> void:
+	var timeline: Array = _result.timeline
+	while _next_timeline < timeline.size():
+		var event: Dictionary = timeline[_next_timeline]
+		if int(event["minute"]) > _clock_minute():
+			break
+		_next_timeline += 1
+		_show_timeline_event(event)
+
+func _show_timeline_event(event: Dictionary) -> void:
+	var type := str(event["type"])
+	if type == "corner":
+		var corner_side := str(event.get("side", ""))
+		if _live_stats.has(corner_side):
+			var side_stats: Dictionary = _live_stats[corner_side]
+			side_stats["corners"] = int(side_stats["corners"]) + 1
+			_refresh_live_stats()
+	var urgent := type == "red"
+	if _freeze_timer > 0.0 or (_ticker_hold > 0.0 and not urgent):
+		return
+	var team_name := _club_name(int(event.get("club_id", -1)))
+	var player_name := str(event.get("player", ""))
+	var minute_text := "%d'" % int(event["minute"])
+	match type:
+		"foul":
+			_set_ticker(minute_text, "Falta  ·  %s (%s)" % [player_name, team_name], UiKit.SOFT)
+			_ticker_hold = TICKER_HOLD
+		"yellow":
+			Sfx.play("kick")
+			_set_ticker(minute_text, "Amarilla  ·  %s (%s)" % [player_name, team_name], UiKit.GOLD)
+			_ticker_hold = CARD_TICKER_HOLD
+		"red":
+			Sfx.play("kick")
+			_set_ticker(minute_text, "ROJA  ·  %s (%s)" % [player_name, team_name], RED_CARD_COLOR)
+			_ticker_hold = GOAL_FREEZE
+		"corner":
+			_set_ticker(minute_text, "Córner  ·  %s" % team_name, UiKit.SOFT)
+			_ticker_hold = TICKER_HOLD
+		"offside":
+			_set_ticker(minute_text, "Fuera de juego  ·  %s (%s)" % [player_name, team_name], UiKit.SOFT)
+			_ticker_hold = TICKER_HOLD
+
 func _trigger_chance(chance: Dictionary) -> void:
 	var side := str(chance["side"])
 	var outcome := str(chance["outcome"])
@@ -729,6 +781,7 @@ func _trigger_chance(chance: Dictionary) -> void:
 			_live_goals[1] += 1
 	_update_scoreboard()
 	_refresh_live_stats()
+	_ticker_hold = GOAL_FREEZE if outcome == "goal" else CHANCE_FREEZE + 0.4
 	_restart_side = "away" if side == "home" else "home"
 	_play_chance_animation(side, outcome, chance)
 	var scorer := player_name if player_name != "" else team.name
@@ -923,9 +976,23 @@ func _stats_snapshot(side: String) -> Dictionary:
 	var club: ClubData = _home_club if side == "home" else _away_club
 	return {"club_id": club.id, "shots": 0, "on_target": 0, "goals": 0, "xg": 0.0, "possession": 50}
 
+func _pass_accuracy(stats: Dictionary) -> String:
+	var passes := int(stats.get("passes", 0))
+	if passes <= 0:
+		return "0%"
+	return "%d%%" % int(round(100.0 * float(int(stats.get("passes_completed", 0))) / float(passes)))
+
+func _duel_text(stats: Dictionary, won_key: String, total_key: String) -> String:
+	return "%d/%d" % [int(stats.get(won_key, 0)), int(stats.get(total_key, 0))]
+
+func _cards_text(stats: Dictionary) -> String:
+	return "%d/%d" % [int(stats.get("yellow", 0)), int(stats.get("red", 0))]
+
 func _refresh_live_stats() -> void:
 	var home_live: Dictionary = _live_stats["home"]
 	var away_live: Dictionary = _live_stats["away"]
+	home_live["saves"] = maxi(0, int(away_live["on_target"]) - int(away_live["goals"]))
+	away_live["saves"] = maxi(0, int(home_live["on_target"]) - int(home_live["goals"]))
 	var home_shots := int(home_live["shots"])
 	var away_shots := int(away_live["shots"])
 	var final_possession := int(_stats_snapshot("home")["possession"])
@@ -940,6 +1007,7 @@ func _refresh_live_stats() -> void:
 	_set_value_row("shots", str(home_shots), str(away_shots))
 	_set_value_row("on_target", str(int(home_live["on_target"])), str(int(away_live["on_target"])))
 	_set_value_row("xg", "%.2f" % float(home_live["xg"]), "%.2f" % float(away_live["xg"]))
+	_set_value_row("corners", str(int(home_live["corners"])), str(int(away_live["corners"])))
 
 func _finish() -> void:
 	if _finished:
@@ -1019,6 +1087,14 @@ func _populate_final() -> void:
 	_set_row_text(_add_value_row(_final_box, "TIROS"), str(int(home_stats["shots"])), str(int(away_stats["shots"])))
 	_set_row_text(_add_value_row(_final_box, "A PUERTA"), str(int(home_stats["on_target"])), str(int(away_stats["on_target"])))
 	_set_row_text(_add_value_row(_final_box, "xG"), "%.2f" % float(home_stats["xg"]), "%.2f" % float(away_stats["xg"]))
+	_set_row_text(_add_value_row(_final_box, "PASES"), str(int(home_stats.get("passes", 0))), str(int(away_stats.get("passes", 0))))
+	_set_row_text(_add_value_row(_final_box, "PRECISION"), _pass_accuracy(home_stats), _pass_accuracy(away_stats))
+	_set_row_text(_add_value_row(_final_box, "REGATES"), _duel_text(home_stats, "dribbles_won", "dribbles"), _duel_text(away_stats, "dribbles_won", "dribbles"))
+	_set_row_text(_add_value_row(_final_box, "ENTRADAS"), _duel_text(home_stats, "tackles_won", "tackles"), _duel_text(away_stats, "tackles_won", "tackles"))
+	_set_row_text(_add_value_row(_final_box, "FALTAS"), str(int(home_stats.get("fouls", 0))), str(int(away_stats.get("fouls", 0))))
+	_set_row_text(_add_value_row(_final_box, "CORNERS"), str(int(home_stats.get("corners", 0))), str(int(away_stats.get("corners", 0))))
+	_set_row_text(_add_value_row(_final_box, "PARADAS"), str(int(home_stats.get("saves", 0))), str(int(away_stats.get("saves", 0))))
+	_set_row_text(_add_value_row(_final_box, "TARJETAS"), _cards_text(home_stats), _cards_text(away_stats))
 	var continue_button := UiKit.make_button("CONTINUAR", "gold", 18)
 	continue_button.custom_minimum_size = Vector2(0.0, 52.0)
 	continue_button.pressed.connect(_on_continue_pressed)

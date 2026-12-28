@@ -70,7 +70,7 @@ static func build(rng: RandomNumberGenerator) -> Dictionary:
 			club.id = (division - 1) * 12 + club_index + 1
 			club.name = str(names[club_index])
 			club.division = division
-			var club_bonus := rng.randi_range(-5, 5)
+			var club_bonus := rng.randi_range(-7, 7)
 			for index in range(POSITION_PLAN.size()):
 				club.players.append(_make_player(next_player_id, rng, division, club_bonus, str(POSITION_PLAN[index]), str(ROLE_PLAN[index]), used_names))
 				next_player_id += 1
@@ -110,50 +110,15 @@ static func _make_player(id: int, rng: RandomNumberGenerator, division: int, clu
 	player.position = position
 	player.role = role
 	var division_bonus := 7 if division == 1 else 0
-	var base := rng.randi_range(48, 80) + division_bonus + club_bonus
-	player.overall = clampi(base, 42, 88)
-	player.attack = player.overall + rng.randi_range(-8, 8)
-	player.defense = player.overall + rng.randi_range(-8, 8)
-	match position:
-		"GK":
-			player.attack -= 18
-			player.defense += 8
-		"DF":
-			player.attack -= 6
-			player.defense += 6
-		"MF":
-			player.attack += 2
-			player.defense += 2
-		"FW":
-			player.attack += 8
-			player.defense -= 8
-	match role:
-		"POR":
-			player.defense += 2
-		"DFC":
-			player.defense += 3
-		"LD", "LI":
-			player.attack += 2
-			player.defense += 2
-		"MCD":
-			player.defense += 4
-			player.attack -= 3
-		"MC":
-			player.attack += 1
-			player.defense += 1
-		"MCO":
-			player.attack += 4
-			player.defense -= 3
-		"MD", "MI":
-			player.attack += 3
-			player.defense -= 2
-		"ED", "EI":
-			player.attack += 3
-			player.defense -= 2
-		"DC":
-			player.attack += 3
-	player.attack = clampi(player.attack, 20, 95)
-	player.defense = clampi(player.defense, 20, 95)
+	var club_level := 64 + division_bonus + club_bonus
+	var target := clampi(club_level + rng.randi_range(-10, 10), 42, 88)
+	var bias: Dictionary = PlayerData.ROLE_ATTRIBUTE_BIAS.get(role, {})
+	for key in PlayerData.ATTRIBUTE_KEYS:
+		var value := clampi(target + int(bias.get(key, 0)) + rng.randi_range(-4, 4), 15, 95)
+		player.set(StringName(str(key)), value)
+	player.overall = clampi(int(round(player.weighted_overall())), 40, 95)
+	player.attack = clampi(int(round(player.attack_score())), 10, 95)
+	player.defense = clampi(int(round(player.defense_score())), 10, 95)
 	if player.age <= 23:
 		player.potential = clampi(player.overall + rng.randi_range(3, 14), player.overall, 95)
 	else:

@@ -48,6 +48,20 @@ no relegation places and each league exposes its own legend zones; zone badge co
 and player sheet header redesigned; 10,000-match calibration (2.46 goals, 47% home
 wins, 28% draws, 25% away wins); architecture docs mark implemented and planned
 modules; suite at 121 checks.
+Fifth pass (done): event-based match engine (possessions by thirds, passes, through
+balls, crosses, dribbles, tackles, interceptions, clearances, fouls, cards, corners,
+offsides, scenario-based xG, stamina fatigue and home bonus); eight player attributes
+(finishing, passing, dribbling, tackling, marking, pace, stamina, goalkeeping) with
+role weights, role biases in world generation, derived overall, attack and defense,
+and derivation for old saves; club ratings from the real attributes; per-match seeds
+so every fixture has its own stream and live and simulated results match; rich stats
+counted from actions (passes, duels, interceptions, clearances, blocks, saves, fouls,
+cards, corners, offsides) with additive identities; match timeline of key events;
+live ticker with fouls, cards, corners and offsides; corners in the live panel; full
+stat sheet in the final overlay and the match detail; two-column attribute grid in
+the player sheet; 2,000-match calibration (2.71 goals, 24.4 shots, 45% home, 23%
+draw, 31% away); ten-season table spread and six attribute-effect duels; suite at
+239 checks.
 Acceptance: tactics change match outcomes; subs work mid-match; manager loop playable
 for a season.
 

@@ -11,14 +11,27 @@
 
 Status per module: Implemented, In development or Planned.
 
-- game/match_engine (implemented): chance-based simulation. Shots come from a Poisson
-  roll per side and xG is spread over the chances (`_spread_xg`) keeping the team
-  total: the excess above 0.85 per chance is redistributed and the values are rounded
-  to hundredths without losing xG. `_roll_outcome` decides goal (probability = xG),
-  save (up to the on-target threshold), block or miss. Each chance names a shooter, an
-  assister, a defender and a keeper from the starting elevens; goal events keep the
-  scorer and assist ids. Stats: shots, on target, goals, xG (sum of the chance xG),
-  possession 32-68 summing to 100.
+- game/match_engine (implemented): event-based simulation. `MatchEngine` plays the
+  match as a chain of possessions over three zones (own third, middle, final third).
+  Each action is a real event: short pass, through ball, long ball, cross, dribble,
+  tackle, interception, clearance, shot, foul, card, corner or offside. Player picks
+  are weighted by the attribute that fits the action, so finishing, passing,
+  dribbling, tackling, marking, pace, stamina and goalkeeping all change the flow.
+  Stamina decays with the minute and the home side gets a small bonus. Shots use a
+  scenario base xG (open play, header, cross header, corner header, long shot, free
+  kick) adjusted by the shooter, the assister, the defender and the keeper, capped at
+  0.85. Each chance names a shooter, an assister, a defender and a keeper from the
+  starting elevens; goal events keep the scorer and assist ids. `MatchResult` keeps
+  the chance list, the goal events, the stats and a timeline of key events (kickoff,
+  halftime, fulltime, shots, fouls, cards, corners, offsides, clearances). Stats are
+  counted from those actions: shots, on target, goals, xG, off target, passes,
+  passes completed, dribbles, dribbles won, tackles, tackles won, interceptions,
+  clearances, blocks, saves, duels, duels won, fouls, yellow, red, corners, offsides
+  and possession. Identities: on target = goals + opposing saves; shots = on target +
+  opposing blocks + off target; duels = dribbles + tackles; duels won = dribbles won +
+  tackles won. `MatchSimulator.simulate()` is the facade and `match_rng()` builds a
+  seed from world, season, division, matchday and both club ids so every fixture has
+  its own independent stream.
 - game/ui (implemented): UiKit theme and widgets, MenuView (career slots with corrupt
   save notice, new career club picker, settings), HomeView (club card, fixture,
   standings, squad, results, player sheet and match detail overlays), MatchView (live
@@ -26,13 +39,18 @@ Status per module: Implemented, In development or Planned.
 - game/core (implemented): GameState (save structure validation), SaveManager (career
   slots, legacy migration, safe writes, backups, load error report, version
   migrations), GameSettings (sound and fullscreen preferences), Sfx sound helper.
-- game/players (implemented, basic): id, name, age, line position (GK/DF/MF/FW), role
-  code (POR, DFC, LD, LI, MCD, MC, MCO, MD, MI, DC, ED, EI), attack, defense, overall,
-  potential. Contract, health, personality, appearance, growth and decline planned.
-- game/clubs (implemented, basic): squad, attack rating (top 8 outfield by attack),
-  defense rating (best keeper plus best four defenders by defense), overall rating
-  and starting eleven (best 1 GK, 4 DF, 4 MF, 2 FW by overall). Staff, facilities and
-  finances planned.
+- game/players (implemented): id, name, age, line position (GK/DF/MF/FW), role code
+  (POR, DFC, LD, LI, MCD, MC, MCO, MD, MI, DC, ED, EI), attack, defense, overall,
+  potential and eight attributes (finishing, passing, dribbling, tackling, marking,
+  pace, stamina, goalkeeping). `weighted_overall()` uses role weight tables
+  (`ROLE_WEIGHTS`); `attacking_value()` and `defensive_value()` feed the club ratings;
+  `derive_attributes()` fills the eight attributes from attack, defense, overall, age
+  and role biases when an old save has none. Contract, health, personality,
+  appearance, growth and decline planned.
+- game/clubs (implemented, basic): squad, attack rating (top 8 outfield by
+  `attacking_value`), defense rating (best keeper by goalkeeping plus best four
+  defenders by `defensive_value`), overall rating and starting eleven (best 1 GK,
+  4 DF, 4 MF, 2 FW by overall). Staff, facilities and finances planned.
 - game/competitions (implemented, basic): leagues, double round-robin calendar,
   standings (points, W/D/L, goals, last-five form), zone mapping and legend zones per
   division (first: champion, Europe, two relegation places; second: direct promotion
@@ -50,8 +68,11 @@ Status per module: Implemented, In development or Planned.
 ## Data model (high level)
 
 - Player: id (identity), name (unique inside a world), age, line position, role code,
-  attack, defense, overall, potential. The world generator builds 504 players from
-  pools of 71 first names and 134 last names and retries on collisions.
+  attack, defense, overall, potential and the eight attributes. The world generator
+  builds 504 players from pools of 71 first names and 134 last names and retries on
+  collisions; every club rolls a level, every player starts from that level with a
+  small spread and the role bias shapes the eight attributes, then overall, attack
+  and defense are derived from them.
 - Club: id, name, division, squad.
 - Competition: division, clubs, calendar, standings (points, W/D/L, goals, form) and
   zone mapping.
@@ -62,13 +83,24 @@ Status per module: Implemented, In development or Planned.
 
 ## Simulation and calibration
 
-- Current engine (December 2026, 10,000 simulated matches between first division
-  clubs): 2.46 goals per match, 15.8 shots per match, 37% of shots on target, 47%
-  home wins, 28% draws, 25% away wins.
-- Home advantage: +0.20 to the home expected goals and +0.6 to the mean home shots.
-- Shot outcome: goal with probability xG; otherwise on target (save) up to
-  `max(xG + 0.08, 0.30 + 0.45 * xG)`; then 22% block; the rest miss. On target always
-  includes goals, so shots >= on target >= goals holds.
+- Current engine (December 2026, 2,000 simulated matches between first division
+  clubs, seed 99): 2.71 goals per match, 24.4 shots per match, 35% of shots on target,
+  45% home wins, 23% draws, 31% away wins; 917 passes at 81% completion, 42.7
+  dribbles, 42.7 tackles, 17.6 interceptions, 22.6 fouls, 3.79 yellow and 0.12 red
+  cards, 7.8 corners, 3.6 offsides, 5.9 saves and 4.9 blocks per match; 2.76 xG per
+  match; home possession 50.7%. About 11.5 ms per match on desktop.
+- Home advantage: +2.2 to the home effective attributes before the possession model.
+- Fatigue: attribute decay grows with the minute and with (1 - stamina / 100).
+- Shot outcome: xG from the scenario base adjusted by finishing, assisting pass and
+  the defenders' marking and goalkeeping; then goal with probability xG, on target
+  share from xG (blocked or saved otherwise, block chance 20%), and the rest miss.
+  Saves, blocks, crosses and keeper saves can all lead to a corner.
+- Attribute checks (240 matches per duel): finishing 85 vs 60 scores 481 vs 219
+  goals; goalkeeping 88 vs 60 concedes 119 vs 228; passing 85 raises completion from
+  79.9% to 83.6%; dribbling 85 wins 2,807 vs 2,308 duels; marking and tackling 85
+  concedes 108 vs 232 xG; stamina 95 vs 35 scores 290 vs 158. Over ten seasons the
+  four best-rated clubs average position 3.08 and 44.4 points against 10.13 and 16.1
+  for the four weakest, and produce the champion in 9 of 10 seasons.
 
 ## Rendering
 
@@ -87,7 +119,8 @@ Status per module: Implemented, In development or Planned.
   badges use dark text on light zone colours and the legend is read from
   `League.legend_zones()`, so each competition lists its own zones.
 - Player sheet: role chip, name and role with age; TITULAR or SUPLENTE chip in the
-  header; MEDIA and POTENCIAL as two equal blocks; attribute bars below.
+  header; MEDIA and POTENCIAL as two blocks; ATRIBUTOS as a two-column grid with the
+  eight attributes; RESUMEN with the attack, defense, overall and potential bars.
 - MatchView motion is visual only: every sprite faces the camera. Each team plays a
   4-4-2 defined by lane and depth from its own goal, with a depth range and a width
   per line (keeper, defense, midfield, attack). Lines shift toward the ball, widen
@@ -100,7 +133,12 @@ Status per module: Implemented, In development or Planned.
   assister, shooter, defender and keeper stored in the engine chance (matched by
   player id, with a proximity fallback), then play restarts from a central midfielder
   of the team that conceded. Goals show the scorer and assist in the banner, ticker
-  and final summary. Outcomes come from the engine's chance list, never from the
+  and final summary. The ticker also reads the engine timeline: fouls, yellow and red
+  cards (red always breaks through), corners and offsides, with a short hold so events
+  do not overwrite each other. The live panel shows possession, shots, shots on target,
+  xG and corners; the final overlay and the match detail add passes, accuracy,
+  dribbles, tackles, fouls, corners, saves and cards when the stats carry them, so
+  old saves still open. Outcomes come from the engine's chance list, never from the
   visuals. PAUSA freezes the clock, the celebration timer and the active Tween
   (passes and chance animations), and resumes from the same point.
 - Audio: Sfx keeps a small pool of AudioStreamPlayers on the scene root and plays
@@ -129,8 +167,9 @@ Status per module: Implemented, In development or Planned.
 
 ## Testing
 
-- Headless GDScript suite (tests/run_tests.gd, 121 checks), including a 10,000-match
-  calibration run and a live pause test with a real Tween.
+- Headless GDScript suite (tests/run_tests.gd, 239 checks), including a 2,000-match
+  calibration run, a ten-season table spread, six attribute duels of 240 matches and
+  a live pause test with a real Tween.
 - Acceptance: thousands of simulated seasons with sane results, no crashes, coherent stats.
 - Match engine tested without rendering.
 

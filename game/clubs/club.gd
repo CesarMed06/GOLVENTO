@@ -7,30 +7,30 @@ var division: int = 1
 var players: Array[PlayerData] = []
 
 func attack_rating() -> float:
-	var values: Array[int] = []
+	var values: Array[float] = []
 	for player in players:
 		if player.position != "GK":
-			values.append(player.attack)
-	return _top_average(values, 8)
+			values.append(player.attacking_value())
+	return _top_average_float(values, 8)
 
 func defense_rating() -> float:
-	var keepers: Array[int] = []
-	var defenders: Array[int] = []
+	var keepers: Array[float] = []
+	var defenders: Array[float] = []
 	for player in players:
 		if player.position == "GK":
-			keepers.append(player.defense)
+			keepers.append(float(player.goalkeeping))
 		elif player.position == "DF":
-			defenders.append(player.defense)
-	var picked: Array[int] = []
-	picked.append_array(_top_values(keepers, 1))
-	picked.append_array(_top_values(defenders, 4))
-	return _average(picked)
+			defenders.append(player.defensive_value())
+	var picked: Array[float] = []
+	picked.append_array(_top_values_float(keepers, 1))
+	picked.append_array(_top_values_float(defenders, 4))
+	return _average_float(picked)
 
 func overall_rating() -> float:
-	var values: Array[int] = []
+	var values: Array[float] = []
 	for player in players:
-		values.append(player.overall)
-	return _top_average(values, 11)
+		values.append(float(player.overall))
+	return _top_average_float(values, 11)
 
 func starting_eleven() -> Array[PlayerData]:
 	var keepers: Array[PlayerData] = []
@@ -90,22 +90,22 @@ static func from_dict(data: Dictionary) -> ClubData:
 		club.players.append(PlayerData.from_dict(player_entry))
 	return club
 
-func _top_average(values: Array[int], count: int) -> float:
+func _top_average_float(values: Array[float], count: int) -> float:
 	if values.is_empty():
 		return 50.0
-	return _average(_top_values(values, count))
+	return _average_float(_top_values_float(values, count))
 
-func _top_values(values: Array[int], count: int) -> Array[int]:
-	var sorted: Array[int] = []
+func _top_values_float(values: Array[float], count: int) -> Array[float]:
+	var sorted: Array[float] = []
 	for value in values:
 		sorted.append(value)
 	sorted.sort()
-	var top: Array[int] = []
+	var top: Array[float] = []
 	for index in range(sorted.size() - 1, max(sorted.size() - 1 - count, -1), -1):
 		top.append(sorted[index])
 	return top
 
-func _average(values: Array[int]) -> float:
+func _average_float(values: Array[float]) -> float:
 	if values.is_empty():
 		return 50.0
 	var total := 0.0

@@ -63,22 +63,18 @@ func prepare_player_match() -> Dictionary:
 	var fixture := get_next_player_fixture()
 	if fixture.is_empty():
 		return {}
-	var rng := _matchday_rng()
-	for current_league in leagues:
-		for entry in current_league.calendar[current_league.matchday]:
-			var home := current_league.get_club(int(entry["home"]))
-			var away := current_league.get_club(int(entry["away"]))
-			var result := MatchSimulator.simulate(home, away, rng)
-			if current_league == league and (home.id == player_club_id or away.id == player_club_id):
-				return {
-					"home": home,
-					"away": away,
-					"result": result,
-					"matchday": league.matchday,
-					"division": league.division,
-					"league_name": league.division_name(),
-				}
-	return {}
+	var home := league.get_club(int(fixture["home"]))
+	var away := league.get_club(int(fixture["away"]))
+	var rng := MatchSimulator.match_rng(seed, season, league.division, league.matchday, home.id, away.id)
+	var result := MatchSimulator.simulate(home, away, rng)
+	return {
+		"home": home,
+		"away": away,
+		"result": result,
+		"matchday": league.matchday,
+		"division": league.division,
+		"league_name": league.division_name(),
+	}
 
 func complete_player_match(result: MatchResult) -> Array:
 	var league := get_player_league()
@@ -88,9 +84,8 @@ func complete_player_match(result: MatchResult) -> Array:
 
 func _simulate_matchday(override_club_id: int, override_result: MatchResult) -> Array:
 	var results: Array = []
-	var rng := _matchday_rng()
 	for league in leagues:
-		results.append_array(league.simulate_matchday(rng, override_club_id, override_result))
+		results.append_array(league.simulate_matchday(seed, season, override_club_id, override_result))
 	last_results = results
 	return results
 
@@ -240,16 +235,10 @@ static func _valid_club(data: Dictionary, club_ids: Dictionary) -> bool:
 		for key in ["attack", "defense", "overall", "potential"]:
 			if not _is_number(player_dict.get(key)):
 				return false
+		for key in PlayerData.ATTRIBUTE_KEYS:
+			if player_dict.has(key) and not _is_number(player_dict.get(key)):
+				return false
 	return true
 
 static func _is_number(value) -> bool:
 	return typeof(value) == TYPE_INT or typeof(value) == TYPE_FLOAT
-
-func _matchday_rng() -> RandomNumberGenerator:
-	var league := get_player_league()
-	var index := 0
-	if league != null:
-		index = league.matchday
-	var rng := RandomNumberGenerator.new()
-	rng.seed = ("%d:%d:%d" % [seed, season, index]).hash()
-	return rng

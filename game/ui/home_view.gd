@@ -697,7 +697,7 @@ func _open_player_sheet(player: PlayerData) -> void:
 			if eleven_player.id == player.id:
 				starter = true
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(560.0, 0.0)
+	panel.custom_minimum_size = Vector2(600.0, 0.0)
 	panel.add_theme_stylebox_override("panel", UiKit.panel_box(false, 20, 16))
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 10)
@@ -725,6 +725,21 @@ func _open_player_sheet(player: PlayerData) -> void:
 	summary.add_child(_rating_block("POTENCIAL", str(player.potential), UiKit.SOFT))
 
 	box.add_child(UiKit.label("ATRIBUTOS", 11, UiKit.MUTED, true))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 16)
+	grid.add_theme_constant_override("v_separation", 4)
+	box.add_child(grid)
+	grid.add_child(_attribute_cell("REMATE", player.finishing, Color("e58a7a")))
+	grid.add_child(_attribute_cell("PASE", player.passing, Color("7fc98f")))
+	grid.add_child(_attribute_cell("REGATE", player.dribbling, UiKit.GOLD))
+	grid.add_child(_attribute_cell("ENTRADA", player.tackling, Color("7fb5e6")))
+	grid.add_child(_attribute_cell("MARCAJE", player.marking, Color("6f9fd1")))
+	grid.add_child(_attribute_cell("VELOCIDAD", player.pace, Color("f0a35e")))
+	grid.add_child(_attribute_cell("RESISTENCIA", player.stamina, Color("9bd17f")))
+	grid.add_child(_attribute_cell("PARADAS", player.goalkeeping, Color("c79be6")))
+
+	box.add_child(UiKit.label("RESUMEN", 11, UiKit.MUTED, true))
 	box.add_child(_attribute_bar("ATAQUE", player.attack, Color("e58a7a")))
 	box.add_child(_attribute_bar("DEFENSA", player.defense, Color("7fb5e6")))
 	box.add_child(_attribute_bar("MEDIA", player.overall, UiKit.GOLD))
@@ -769,6 +784,39 @@ func _rating_block(caption: String, value: String, color: Color) -> Control:
 	value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	block.add_child(value_label)
 	return panel
+
+func _attribute_cell(title: String, value: int, color: Color) -> Control:
+	var row := HBoxContainer.new()
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_theme_constant_override("separation", 8)
+	var title_label := UiKit.label(title, 10, UiKit.MUTED, true)
+	title_label.custom_minimum_size.x = 104.0
+	title_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	title_label.clip_text = true
+	row.add_child(title_label)
+	var value_label := UiKit.label(str(value), 14, UiKit.TEXT, true)
+	value_label.custom_minimum_size.x = 28.0
+	value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	value_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(value_label)
+	var bar := HBoxContainer.new()
+	bar.add_theme_constant_override("separation", 0)
+	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var fill := ColorRect.new()
+	fill.color = color
+	fill.custom_minimum_size = Vector2(0.0, 8.0)
+	fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fill.size_flags_stretch_ratio = float(maxi(value, 1))
+	bar.add_child(fill)
+	var rest := ColorRect.new()
+	rest.color = Color(1.0, 1.0, 1.0, 0.10)
+	rest.custom_minimum_size = Vector2(0.0, 8.0)
+	rest.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rest.size_flags_stretch_ratio = float(maxi(100 - value, 1))
+	bar.add_child(rest)
+	row.add_child(bar)
+	return row
 
 func _attribute_bar(title: String, value: int, color: Color) -> Control:
 	var row := HBoxContainer.new()
@@ -867,6 +915,15 @@ func _open_match_detail(entry: Dictionary) -> void:
 		box.add_child(_value_row("TIROS", str(int(home_stats["shots"])), str(int(away_stats["shots"]))))
 		box.add_child(_value_row("A PUERTA", str(int(home_stats["on_target"])), str(int(away_stats["on_target"]))))
 		box.add_child(_value_row("xG", "%.2f" % float(home_stats["xg"]), "%.2f" % float(away_stats["xg"])))
+		if home_stats.has("passes"):
+			box.add_child(_value_row("PASES", str(int(home_stats["passes"])), str(int(away_stats["passes"]))))
+			box.add_child(_value_row("PRECISION", _pass_accuracy(home_stats), _pass_accuracy(away_stats)))
+			box.add_child(_value_row("REGATES", _ratio_text(home_stats, "dribbles_won", "dribbles"), _ratio_text(away_stats, "dribbles_won", "dribbles")))
+			box.add_child(_value_row("ENTRADAS", _ratio_text(home_stats, "tackles_won", "tackles"), _ratio_text(away_stats, "tackles_won", "tackles")))
+			box.add_child(_value_row("FALTAS", str(int(home_stats["fouls"])), str(int(away_stats["fouls"]))))
+			box.add_child(_value_row("CORNERS", str(int(home_stats["corners"])), str(int(away_stats["corners"]))))
+			box.add_child(_value_row("PARADAS", str(int(home_stats["saves"])), str(int(away_stats["saves"]))))
+			box.add_child(_value_row("TARJETAS", _ratio_text(home_stats, "yellow", "red"), _ratio_text(away_stats, "yellow", "red")))
 	else:
 		box.add_child(UiKit.label("Sin estadisticas de este partido.", 16, UiKit.MUTED))
 
@@ -924,6 +981,15 @@ func _split_bar(home_value: int, away_value: int) -> Control:
 	away_bar.size_flags_stretch_ratio = float(maxi(away_value, 1))
 	bars.add_child(away_bar)
 	return bars
+
+func _pass_accuracy(stats: Dictionary) -> String:
+	var passes := int(stats.get("passes", 0))
+	if passes <= 0:
+		return "0%"
+	return "%d%%" % int(round(100.0 * float(int(stats.get("passes_completed", 0))) / float(passes)))
+
+func _ratio_text(stats: Dictionary, first_key: String, second_key: String) -> String:
+	return "%d/%d" % [int(stats.get(first_key, 0)), int(stats.get(second_key, 0))]
 
 func _entry_club_name(entry: Dictionary, club_id: int) -> String:
 	if club_id == int(entry["home_id"]):

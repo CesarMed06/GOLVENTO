@@ -62,16 +62,19 @@ func get_club(club_id: int) -> ClubData:
 			return club
 	return null
 
-func simulate_matchday(rng: RandomNumberGenerator, override_club_id: int = -1, override_result: MatchResult = null) -> Array:
+func simulate_matchday(world_seed: int, season: int, override_club_id: int = -1, override_result: MatchResult = null) -> Array:
 	if is_finished():
 		return []
 	var results: Array = []
 	for fixture in calendar[matchday]:
 		var home := get_club(int(fixture["home"]))
 		var away := get_club(int(fixture["away"]))
-		var result := MatchSimulator.simulate(home, away, rng)
+		var result: MatchResult
 		if override_result != null and override_club_id >= 0 and (home.id == override_club_id or away.id == override_club_id):
 			result = override_result
+		else:
+			var rng := MatchSimulator.match_rng(world_seed, season, division, matchday, home.id, away.id)
+			result = MatchSimulator.simulate(home, away, rng)
 		fixture["home_goals"] = result.home_goals
 		fixture["away_goals"] = result.away_goals
 		fixture["played"] = true

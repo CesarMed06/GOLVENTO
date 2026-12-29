@@ -29,14 +29,25 @@ Status per module: Implemented, In development or Planned.
   clearances, blocks, saves, duels, duels won, fouls, yellow, red, corners, offsides
   and possession. Identities: on target = goals + opposing saves; shots = on target +
   opposing blocks + off target; duels = dribbles + tackles; duels won = dribbles won +
-  tackles won. `MatchSimulator.simulate()` is the facade and `match_rng()` builds a
+  tackles won.   `MatchSimulator.simulate()` is the facade and `match_rng()` builds a
   seed from world, season, division, matchday and both club ids so every fixture has
-  its own independent stream.
+  its own independent stream. The engine is resumable: `play()` is `begin()` plus
+  `run_to(90)`, `run_to(stop)` pauses at any minute, and `substitute(side, out_id,
+  in_id)` makes a live change (up to five per team). Injuries roll at the end of
+  actions and force a change when the bench has players; the side controlled by the
+  manager gets no automatic tactical substitutions, while AI sides make their own at
+  minutes 62 and 73 when a bench player improves the position. Tactics feed
+  modifiers for advance, key passes, shot rate, crosses, long balls, pass accuracy,
+  xG, xG conceded, pressing, fouls, fatigue, time per action and offside risk;
+  formations set the line ranges used for picks and the DF/MF/FW counts.
 - game/ui (implemented): UiKit theme and widgets, MenuView (career slots with corrupt
   save notice, new career club picker, settings), HomeView (club card, fixture,
-  standings, squad, results, player sheet and match detail overlays), MatchView (live
-  pixel match), main.gd flow controller.
-- game/core (implemented): GameState (save structure validation), SaveManager (career
+  standings, squad, TACTICAS tab with formation, instructions and lineup editor,
+  results, player sheet and match detail overlays), MatchView (live pixel match on its
+  own engine with CAMBIOS substitution panel), main.gd flow controller.
+- game/core (implemented): GameState (save structure validation, player_tactics with
+  formation, instructions, starters and bench; validated when present, defaults for
+  old saves), SaveManager (career
   slots, legacy migration, safe writes, backups, load error report, version
   migrations), GameSettings (sound and fullscreen preferences), Sfx sound helper.
 - game/players (implemented): id, name, age, line position (GK/DF/MF/FW), role code
@@ -49,14 +60,23 @@ Status per module: Implemented, In development or Planned.
   appearance, growth and decline planned.
 - game/clubs (implemented, basic): squad, attack rating (top 8 outfield by
   `attacking_value`), defense rating (best keeper by goalkeeping plus best four
-  defenders by `defensive_value`), overall rating and starting eleven (best 1 GK,
-  4 DF, 4 MF, 2 FW by overall). Staff, facilities and finances planned.
+  defenders by `defensive_value`), overall rating and starting eleven (through
+  TeamLineup). Availability records: yellow count (a fifth yellow is a one-match ban
+  and resets), bans and injuries counted in matches, all served matchday by matchday
+  through `finish_matchday()`. Staff, facilities and finances planned.
 - game/competitions (implemented, basic): leagues, double round-robin calendar,
   standings (points, W/D/L, goals, last-five form), zone mapping and legend zones per
   division (first: champion, Europe, two relegation places; second: direct promotion
-  and playoffs, no relegation until a third tier exists). Cups, third tier and
-  promotions/relegations planned.
-- game/tactics (planned): formations, roles, instructions, set pieces.
+  and playoffs, no relegation until a third tier exists). `simulate_matchday` gives
+  AI clubs the tactics chosen by `AiCoach.tactics_for` against the opponent, uses the
+  player's saved tactics for the managed club, and applies cards and injuries from
+  each timeline to both squads. Cups, third tier and promotions/relegations planned.
+- game/tactics (implemented, basic): TeamTactics (six formations with slots, lanes,
+  lines and depths; six instructions in three steps with per-formation defaults),
+  TeamLineup (auto and manual eleven plus seven substitutes, fit penalty out of
+  position, warnings and team rating) and AiCoach (formation, mentality and
+  instructions from the matchup; drops unavailable players). Individual roles and set
+  pieces planned.
 - game/transfers (planned): market, negotiations, AI club needs.
 - game/finances (planned): budgets, salaries, revenue, debt.
 - game/database_packs (planned): import, validation, versioning.
@@ -84,23 +104,33 @@ Status per module: Implemented, In development or Planned.
 ## Simulation and calibration
 
 - Current engine (December 2026, 2,000 simulated matches between first division
-  clubs, seed 99): 2.71 goals per match, 24.4 shots per match, 35% of shots on target,
-  45% home wins, 23% draws, 31% away wins; 917 passes at 81% completion, 42.7
-  dribbles, 42.7 tackles, 17.6 interceptions, 22.6 fouls, 3.79 yellow and 0.12 red
-  cards, 7.8 corners, 3.6 offsides, 5.9 saves and 4.9 blocks per match; 2.76 xG per
-  match; home possession 50.7%. About 11.5 ms per match on desktop.
+  clubs, seed 99, neutral tactics with AI substitutions and injuries active): 2.83
+  goals per match, 24.6 shots per match, 36% of shots on target, 45% home wins, 22%
+  draws, 33% away wins; 917 passes at 81% completion, 42.4 dribbles, 42.4 tackles,
+  22.7 fouls, 3.8 yellow and 0.12 red cards, 7.9 corners, 3.6 offsides, 6.0 saves and
+  5.0 blocks per match; 2.78 xG per match; home possession 50.7%. About 11.5 ms per
+  match on desktop.
 - Home advantage: +2.2 to the home effective attributes before the possession model.
 - Fatigue: attribute decay grows with the minute and with (1 - stamina / 100).
 - Shot outcome: xG from the scenario base adjusted by finishing, assisting pass and
   the defenders' marking and goalkeeping; then goal with probability xG, on target
   share from xG (blocked or saved otherwise, block chance 20%), and the rest miss.
   Saves, blocks, crosses and keeper saves can all lead to a corner.
-- Attribute checks (240 matches per duel): finishing 85 vs 60 scores 481 vs 219
-  goals; goalkeeping 88 vs 60 concedes 119 vs 228; passing 85 raises completion from
-  79.9% to 83.6%; dribbling 85 wins 2,807 vs 2,308 duels; marking and tackling 85
-  concedes 108 vs 232 xG; stamina 95 vs 35 scores 290 vs 158. Over ten seasons the
-  four best-rated clubs average position 3.08 and 44.4 points against 10.13 and 16.1
-  for the four weakest, and produce the champion in 9 of 10 seasons.
+- Attribute checks (240 matches per duel): finishing 85 vs 60 scores 477 vs 208
+  goals; goalkeeping 88 vs 60 concedes 116 vs 222; passing 85 raises completion from
+  79.9% to 83.6%; dribbling 85 wins 2,796 vs 2,419 duels; marking and tackling 85
+  concedes 106 vs 226 xG; stamina 95 vs 35 scores 271 vs 185. Over ten seasons the
+  four best-rated clubs average position 3.25 and 45.3 points against 10.25 and 14.0
+  for the four weakest, produce the champion in 9 of 10 seasons and keep 2.26 goals
+  per match.
+- Tactic checks (240 matches per duel on equal squads): attacking vs defensive
+  mentality 1.09 vs 0.62 xG; fast vs slow tempo 8.4 vs 7.7 shots and 78.3% vs 81.2%
+  accuracy; wide vs narrow 3 vs 1 headed chances; high vs low pressing holds the
+  opponent to 78.8% vs 80.8% accuracy with more fouls; high vs deep line concedes
+  0.93 vs 0.86 xG; direct vs short build-up 77.0% vs 81.7% accuracy and more
+  offsides; 5-3-2 vs 3-5-2 concedes 0.80 vs 0.91 xG; 4-3-3 vs 4-1-4-1 takes 8.9 vs
+  7.5 shots. Formation fit: same line 1.0, one line away 0.72, two lines away 0.55,
+  keeper outfield 0.40/0.45.
 
 ## Rendering
 
@@ -110,7 +140,14 @@ Status per module: Implemented, In development or Planned.
   a full-time summary.
 - Direct match flow: prepare_player_match() only simulates a preview and does not touch
   the state; complete_player_match(result) applies the matchday from the same RNG
-  stream as play_next_matchday(), so live and simulated results are identical.
+  stream as play_next_matchday(), so live and simulated results are identical. It
+  also returns the match seed and both tactic sets, so the live view rebuilds the
+  same engine and can run it to the current minute while the clock advances.
+- MatchView owns the resumable engine: the clock calls `run_to(minute)` so chances
+  come out at their real minute, CAMBIOS pauses the match and swaps a starter for a
+  bench player on the pitch, and SALTAR runs the engine to full time. Team lines on
+  the pitch are built from the formation of each side, and injuries and substitutions
+  from the timeline appear in the ticker.
 - Art is original pixel art generated by tools/build_art.py (kits, crests, ball,
   emblem, pitch, UI tiles). Fonts: Pixelify Sans and Silkscreen (SIL OFL).
 - UI numbers use Silkscreen for legibility; body text uses Pixelify Sans. Standings
@@ -167,9 +204,10 @@ Status per module: Implemented, In development or Planned.
 
 ## Testing
 
-- Headless GDScript suite (tests/run_tests.gd, 239 checks), including a 2,000-match
-  calibration run, a ten-season table spread, six attribute duels of 240 matches and
-  a live pause test with a real Tween.
+- Headless GDScript suite (tests/run_tests.gd, 311 checks), including a 2,000-match
+  calibration run, a ten-season table spread, six attribute duels and ten tactic
+  duels of 240 matches, discipline, AI coach, live substitutions and a live view
+  test that drives the match engine through a real scene tree.
 - Acceptance: thousands of simulated seasons with sane results, no crashes, coherent stats.
 - Match engine tested without rendering.
 

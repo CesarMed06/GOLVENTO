@@ -8,6 +8,7 @@ var season: int = 1
 var player_club_id: int = 0
 var leagues: Array[League] = []
 var last_results: Array = []
+var player_tactics: TeamTactics = TeamTactics.new()
 
 static func create_new(seed_value: int, chosen_club_id: int = -1) -> GameState:
 	var rng := RandomNumberGenerator.new()
@@ -65,8 +66,21 @@ func prepare_player_match() -> Dictionary:
 		return {}
 	var home := league.get_club(int(fixture["home"]))
 	var away := league.get_club(int(fixture["away"]))
-	var rng := MatchSimulator.match_rng(seed, season, league.division, league.matchday, home.id, away.id)
-	var result := MatchSimulator.simulate(home, away, rng)
+	var match_seed := MatchSimulator.match_seed(seed, season, league.division, league.matchday, home.id, away.id)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = match_seed
+	var home_tactics: TeamTactics = null
+	var away_tactics: TeamTactics = null
+	var managed_side := -1
+	if home.id == player_club_id:
+		home_tactics = player_tactics
+		away_tactics = AiCoach.tactics_for(away, home)
+		managed_side = 0
+	elif away.id == player_club_id:
+		home_tactics = AiCoach.tactics_for(home, away)
+		away_tactics = player_tactics
+		managed_side = 1
+	var result := MatchSimulator.simulate(home, away, rng, home_tactics, away_tactics, managed_side)
 	return {
 		"home": home,
 		"away": away,
@@ -74,6 +88,10 @@ func prepare_player_match() -> Dictionary:
 		"matchday": league.matchday,
 		"division": league.division,
 		"league_name": league.division_name(),
+		"match_seed": match_seed,
+		"home_tactics": home_tactics,
+		"away_tactics": away_tactics,
+		"managed_side": managed_side,
 	}
 
 func complete_player_match(result: MatchResult) -> Array:
@@ -85,7 +103,7 @@ func complete_player_match(result: MatchResult) -> Array:
 func _simulate_matchday(override_club_id: int, override_result: MatchResult) -> Array:
 	var results: Array = []
 	for league in leagues:
-		results.append_array(league.simulate_matchday(seed, season, override_club_id, override_result))
+		results.append_array(league.simulate_matchday(seed, season, override_club_id, override_result, player_club_id, player_tactics))
 	last_results = results
 	return results
 
@@ -124,6 +142,7 @@ func to_dict() -> Dictionary:
 		"player_club_id": player_club_id,
 		"leagues": league_data,
 		"last_results": last_results,
+		"player_tactics": player_tactics.to_dict(),
 	}
 
 static func from_dict(data: Dictionary) -> GameState:
@@ -135,6 +154,7 @@ static func from_dict(data: Dictionary) -> GameState:
 	for league_entry in data["leagues"]:
 		state.leagues.append(League.from_dict(league_entry))
 	state.last_results = data.get("last_results", [])
+	state.player_tactics = TeamTactics.from_dict(data.get("player_tactics", {}))
 	return state
 
 static func is_valid_dict(data: Dictionary) -> bool:
@@ -157,6 +177,28 @@ static func is_valid_dict(data: Dictionary) -> bool:
 		return false
 	if data.has("last_results") and typeof(data.get("last_results")) != TYPE_ARRAY:
 		return false
+	if data.has("player_tactics") and not _valid_tactics(data.get("player_tactics")):
+		return false
+	return true
+
+static func _valid_tactics(value) -> bool:
+	if typeof(value) != TYPE_DICTIONARY:
+		return false
+	var data: Dictionary = value
+	var formation = data.get("formation", "4-4-2")
+	if typeof(formation) != TYPE_STRING or not TeamTactics.FORMATIONS.has(str(formation)):
+		return false
+	for key in ["mentality", "tempo", "width", "pressing", "line", "build_up"]:
+		if data.has(key):
+			if not _is_number(data.get(key)) or int(data.get(key)) < 0 or int(data.get(key)) > 2:
+				return false
+	for key in ["starters", "bench"]:
+		if data.has(key):
+			if typeof(data.get(key)) != TYPE_ARRAY:
+				return false
+			for entry in data[key]:
+				if not _is_number(entry):
+					return false
 	return true
 
 static func _valid_league(data: Dictionary, club_ids: Dictionary) -> bool:
@@ -238,6 +280,13 @@ static func _valid_club(data: Dictionary, club_ids: Dictionary) -> bool:
 		for key in PlayerData.ATTRIBUTE_KEYS:
 			if player_dict.has(key) and not _is_number(player_dict.get(key)):
 				return false
+	for map_key in ["bans", "injuries", "yellows"]:
+		if data.has(map_key):
+			if typeof(data.get(map_key)) != TYPE_DICTIONARY:
+				return false
+			for value in (data.get(map_key) as Dictionary).values():
+				if not _is_number(value) or int(value) < 0:
+					return false
 	return true
 
 static func _is_number(value) -> bool:

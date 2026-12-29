@@ -5,6 +5,9 @@ var id: int = 0
 var name: String = ""
 var division: int = 1
 var players: Array[PlayerData] = []
+var bans: Dictionary = {}
+var injuries: Dictionary = {}
+var yellows: Dictionary = {}
 
 func attack_rating() -> float:
 	var values: Array[float] = []
@@ -32,27 +35,53 @@ func overall_rating() -> float:
 		values.append(float(player.overall))
 	return _top_average_float(values, 11)
 
+func is_unavailable(player_id: int) -> bool:
+	return int(bans.get(player_id, 0)) > 0 or int(injuries.get(player_id, 0)) > 0
+
+func ban_matches(player_id: int) -> int:
+	return int(bans.get(player_id, 0))
+
+func injury_matches(player_id: int) -> int:
+	return int(injuries.get(player_id, 0))
+
+func finish_matchday(timeline: Array, club_id: int) -> void:
+	for player_id in bans.keys():
+		bans[player_id] = int(bans[player_id]) - 1
+		if int(bans[player_id]) <= 0:
+			bans.erase(player_id)
+	for player_id in injuries.keys():
+		injuries[player_id] = int(injuries[player_id]) - 1
+		if int(injuries[player_id]) <= 0:
+			injuries.erase(player_id)
+	var new_bans := {}
+	var new_injuries := {}
+	for entry in timeline:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var event: Dictionary = entry
+		if int(event.get("club_id", -1)) != club_id:
+			continue
+		var player_id := int(event.get("player_id", -1))
+		if player_id < 0:
+			continue
+		match str(event.get("type", "")):
+			"yellow":
+				yellows[player_id] = int(yellows.get(player_id, 0)) + 1
+				if int(yellows[player_id]) >= 5:
+					yellows[player_id] = 0
+					new_bans[player_id] = maxi(int(new_bans.get(player_id, 0)), 1)
+			"red":
+				new_bans[player_id] = maxi(int(new_bans.get(player_id, 0)), 1)
+			"injury":
+				new_injuries[player_id] = maxi(int(new_injuries.get(player_id, 0)), maxi(1, int(event.get("out_matches", 1))))
+	for player_id in new_bans:
+		bans[player_id] = maxi(int(bans.get(player_id, 0)), int(new_bans[player_id]))
+	for player_id in new_injuries:
+		injuries[player_id] = maxi(int(injuries.get(player_id, 0)), int(new_injuries[player_id]))
+
 func starting_eleven() -> Array[PlayerData]:
-	var keepers: Array[PlayerData] = []
-	var defenders: Array[PlayerData] = []
-	var midfielders: Array[PlayerData] = []
-	var forwards: Array[PlayerData] = []
-	for player in players:
-		match player.position:
-			"GK":
-				keepers.append(player)
-			"DF":
-				defenders.append(player)
-			"MF":
-				midfielders.append(player)
-			"FW":
-				forwards.append(player)
-	var eleven: Array[PlayerData] = []
-	eleven.append_array(_best(keepers, 1))
-	eleven.append_array(_best(defenders, 4))
-	eleven.append_array(_best(midfielders, 4))
-	eleven.append_array(_best(forwards, 2))
-	return eleven
+	var selection := TeamLineup.select(self, TeamTactics.new())
+	return selection["lineup"]
 
 func _best(group: Array[PlayerData], count: int) -> Array[PlayerData]:
 	var sorted: Array[PlayerData] = []
@@ -78,6 +107,9 @@ func to_dict() -> Dictionary:
 		"name": name,
 		"division": division,
 		"players": player_data,
+		"bans": _int_dict(bans),
+		"injuries": _int_dict(injuries),
+		"yellows": _int_dict(yellows),
 	}
 
 static func from_dict(data: Dictionary) -> ClubData:
@@ -88,7 +120,27 @@ static func from_dict(data: Dictionary) -> ClubData:
 	club.players.clear()
 	for player_entry in data["players"]:
 		club.players.append(PlayerData.from_dict(player_entry))
+	club.bans = _read_int_dict(data.get("bans"))
+	club.injuries = _read_int_dict(data.get("injuries"))
+	club.yellows = _read_int_dict(data.get("yellows"))
 	return club
+
+static func _int_dict(source: Dictionary) -> Dictionary:
+	var result := {}
+	for key in source:
+		result[int(key)] = int(source[key])
+	return result
+
+static func _read_int_dict(source) -> Dictionary:
+	var result := {}
+	if typeof(source) != TYPE_DICTIONARY:
+		return result
+	var data: Dictionary = source
+	for key in data:
+		var value := int(data[key])
+		if value > 0:
+			result[int(key)] = value
+	return result
 
 func _top_average_float(values: Array[float], count: int) -> float:
 	if values.is_empty():

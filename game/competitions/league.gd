@@ -62,7 +62,7 @@ func get_club(club_id: int) -> ClubData:
 			return club
 	return null
 
-func simulate_matchday(world_seed: int, season: int, override_club_id: int = -1, override_result: MatchResult = null) -> Array:
+func simulate_matchday(world_seed: int, season: int, override_club_id: int = -1, override_result: MatchResult = null, player_club_id: int = -1, player_tactics: TeamTactics = null) -> Array:
 	if is_finished():
 		return []
 	var results: Array = []
@@ -74,11 +74,27 @@ func simulate_matchday(world_seed: int, season: int, override_club_id: int = -1,
 			result = override_result
 		else:
 			var rng := MatchSimulator.match_rng(world_seed, season, division, matchday, home.id, away.id)
-			result = MatchSimulator.simulate(home, away, rng)
+			var home_tactics: TeamTactics = null
+			var away_tactics: TeamTactics = null
+			var managed_side := -1
+			if player_tactics != null and home.id == player_club_id:
+				home_tactics = player_tactics
+				away_tactics = AiCoach.tactics_for(away, home)
+				managed_side = 0
+			elif player_tactics != null and away.id == player_club_id:
+				home_tactics = AiCoach.tactics_for(home, away)
+				away_tactics = player_tactics
+				managed_side = 1
+			else:
+				home_tactics = AiCoach.tactics_for(home, away)
+				away_tactics = AiCoach.tactics_for(away, home)
+			result = MatchSimulator.simulate(home, away, rng, home_tactics, away_tactics, managed_side)
 		fixture["home_goals"] = result.home_goals
 		fixture["away_goals"] = result.away_goals
 		fixture["played"] = true
 		_apply_result(home.id, away.id, result.home_goals, result.away_goals)
+		home.finish_matchday(result.timeline, home.id)
+		away.finish_matchday(result.timeline, away.id)
 		results.append({
 			"division": division,
 			"matchday": matchday,

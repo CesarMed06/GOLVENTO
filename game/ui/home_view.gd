@@ -6,7 +6,7 @@ signal state_reloaded(new_state: GameState)
 signal fullscreen_requested
 signal menu_requested
 
-const TAB_NAMES := ["CLASIFICACION", "PLANTILLA", "RESULTADOS"]
+const TAB_NAMES := ["CLASIFICACION", "PLANTILLA", "TACTICAS", "RESULTADOS"]
 const SORT_OPTIONS := [["overall", "MEDIA"], ["position", "POS"], ["age", "EDAD"], ["attack", "ATA"], ["defense", "DEF"], ["name", "NOMBRE"]]
 const DESCENDING_SORTS := ["overall", "attack", "defense"]
 const POSITION_COLORS := {"GK": Color("e8c547"), "DF": Color("7fb5e6"), "MF": Color("7fc98f"), "FW": Color("e58a7a")}
@@ -28,6 +28,9 @@ var status_message := ""
 var squad_sort_key := "overall"
 var squad_sort_ascending := false
 var _save_path := ""
+var _lineup_selected_slot := -1
+var _tactics_scroll: ScrollContainer
+var _tactics_scroll_pos := 0
 
 var club_crest: TextureRect
 var club_name_label: Label
@@ -293,12 +296,15 @@ func _style_tabs() -> void:
 
 func _populate_content() -> void:
 	UiKit.clear_children(content_box)
+	_tactics_scroll = null
 	match active_tab:
 		0:
 			_populate_standings()
 		1:
 			_populate_squad()
 		2:
+			_populate_tactics()
+		3:
 			_populate_results()
 
 func _populate_standings() -> void:
@@ -555,6 +561,249 @@ func _stat_cell(text: String, size: int, color: Color) -> Label:
 	cell.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	return cell
 
+func _populate_tactics() -> void:
+	var club := state.get_player_club()
+	var tactics := state.player_tactics
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	content_box.add_child(scroll)
+	_tactics_scroll = scroll
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 6)
+	scroll.add_child(list)
+
+	list.add_child(UiKit.label("FORMACION", 11, UiKit.MUTED, true))
+	var formation_row := HBoxContainer.new()
+	formation_row.add_theme_constant_override("separation", 4)
+	list.add_child(formation_row)
+	for formation in TeamTactics.FORMATION_ORDER:
+		var formation_button := UiKit.make_button(str(formation), "gold" if str(formation) == tactics.formation else "green", 9)
+		formation_button.custom_minimum_size = Vector2(0.0, 34.0)
+		formation_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		formation_button.pressed.connect(_on_formation_pressed.bind(str(formation)))
+		formation_row.add_child(formation_button)
+
+	for row_info in TeamTactics.OPTION_ROWS:
+		var info: Dictionary = row_info
+		var key := str(info["key"])
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 4)
+		var caption := UiKit.label(str(info["label"]), 10, UiKit.MUTED, true)
+		caption.custom_minimum_size.x = 106.0
+		caption.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(caption)
+		var options: Array = info["options"]
+		var current := tactics.get_option(key)
+		for index in range(options.size()):
+			var option_button := UiKit.make_button(str(options[index]), "gold" if index == current else "green", 8)
+			option_button.custom_minimum_size = Vector2(0.0, 30.0)
+			option_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			option_button.pressed.connect(_on_option_pressed.bind(key, index))
+			row.add_child(option_button)
+		list.add_child(row)
+
+	var selection := TeamLineup.select(club, tactics)
+	var xi: Array = selection["lineup"]
+	var fits: Array = selection["fits"]
+	var warnings: Array = selection["warnings"]
+	var bench_players: Array = selection["bench"]
+	var rating := int(selection["rating"])
+	var summary_row := HBoxContainer.new()
+	summary_row.add_theme_constant_override("separation", 8)
+	list.add_child(summary_row)
+	var summary_label := UiKit.label("ONCE %d · %d BAJAS · %d FUERA DE POSICION" % [rating, club.bans.size() + club.injuries.size(), warnings.size()], 13, UiKit.TEXT)
+	summary_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	summary_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	summary_row.add_child(summary_label)
+	var auto_button := UiKit.make_button("ONCE AUTO", "green", 9)
+	auto_button.custom_minimum_size = Vector2(116.0, 32.0)
+	auto_button.pressed.connect(_on_auto_lineup_pressed)
+	summary_row.add_child(auto_button)
+
+	list.add_child(UiKit.label("TITULARES · toca uno y luego otro para cambiar posiciones", 11, UiKit.MUTED, true))
+	var labels: Array = tactics.formation_data()["labels"]
+	for slot in range(mini(11, xi.size())):
+		var starter: PlayerData = xi[slot]
+		list.add_child(_lineup_row(starter, str(labels[slot]), slot, float(fits[slot]) < 1.0, true))
+	if not warnings.is_empty():
+		var warning_label := UiKit.label("Jugadores fuera de su posicion rinden menos.", 14, Color("f0b35e"))
+		list.add_child(warning_label)
+
+	list.add_child(UiKit.label("SUPLENTES · toca un titular y luego un suplente para cambiarlo", 11, UiKit.MUTED, true))
+	for bench_player in bench_players:
+		var substitute: PlayerData = bench_player
+		list.add_child(_lineup_row(substitute, substitute.role_code(), -1, false, false))
+
+	if not club.bans.is_empty() or not club.injuries.is_empty():
+		list.add_child(UiKit.label("BAJAS", 11, UiKit.MUTED, true))
+		for player_id in club.bans:
+			var banned := _find_squad_player(int(player_id))
+			if banned != null:
+				list.add_child(_unavailable_row(banned, "SANCIONADO", int(club.bans[player_id]), Color("f29a90")))
+		for player_id in club.injuries:
+			var injured := _find_squad_player(int(player_id))
+			if injured != null:
+				list.add_child(_unavailable_row(injured, "LESIONADO", int(club.injuries[player_id]), Color("f0b35e")))
+	scroll.set_deferred("scroll_vertical", _tactics_scroll_pos)
+
+func _find_squad_player(player_id: int) -> PlayerData:
+	var club := state.get_player_club()
+	if club == null:
+		return null
+	for player in club.players:
+		if player.id == player_id:
+			return player
+	return null
+
+func _unavailable_row(player: PlayerData, status: String, matches: int, color: Color) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	var role_cell := _cell(player.role_code(), 52.0, HORIZONTAL_ALIGNMENT_LEFT, 15, POSITION_COLORS.get(player.position, UiKit.TEXT))
+	row.add_child(role_cell)
+	var name_cell := _cell(player.name, 0.0, HORIZONTAL_ALIGNMENT_LEFT, 16, UiKit.MUTED)
+	name_cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_cell.clip_text = true
+	row.add_child(name_cell)
+	var status_text := "%s %d" % [status, maxi(matches, 1)]
+	row.add_child(_cell(status_text, 150.0, HORIZONTAL_ALIGNMENT_RIGHT, 11, color, true))
+	return row
+
+func _lineup_row(player: PlayerData, slot_label: String, slot: int, out_of_pos: bool, starter: bool) -> Control:
+	var panel := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	var selected := starter and slot == _lineup_selected_slot
+	style.bg_color = Color(0.89, 0.75, 0.39, 0.24) if selected else Color(0.0, 0.0, 0.0, 0.0)
+	style.content_margin_left = 2.0
+	style.content_margin_right = 2.0
+	style.content_margin_top = 1.0
+	style.content_margin_bottom = 1.0
+	panel.add_theme_stylebox_override("panel", style)
+	var button := UiKit.make_row_button(32.0)
+	button.pressed.connect(_on_lineup_row_pressed.bind(slot, player.id, starter))
+	panel.add_child(button)
+	var line := HBoxContainer.new()
+	line.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	line.offset_left = 6.0
+	line.offset_right = -6.0
+	line.add_theme_constant_override("separation", 10)
+	button.add_child(line)
+	var slot_color: Color = POSITION_COLORS.get(player.position, UiKit.TEXT)
+	var slot_cell := _cell(slot_label, 52.0, HORIZONTAL_ALIGNMENT_LEFT, 15, slot_color)
+	slot_cell.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	line.add_child(slot_cell)
+	var name_color := UiKit.TEXT if starter else UiKit.MUTED
+	var name_cell := _cell(player.name, 0.0, HORIZONTAL_ALIGNMENT_LEFT, 17, name_color)
+	name_cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_cell.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	name_cell.clip_text = true
+	line.add_child(name_cell)
+	if out_of_pos:
+		line.add_child(_chip("FUERA", Color("f0b35e"), Color("07110b"), 9))
+	var rating_cell := _cell(str(player.overall), 48.0, HORIZONTAL_ALIGNMENT_CENTER, 14, UiKit.GOLD if starter else UiKit.SOFT, true)
+	rating_cell.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	line.add_child(rating_cell)
+	var age_cell := _cell(str(player.age), 44.0, HORIZONTAL_ALIGNMENT_CENTER, 13, UiKit.MUTED, true)
+	age_cell.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	line.add_child(age_cell)
+	UiKit.click_through(line)
+	return panel
+
+func _on_formation_pressed(formation: String) -> void:
+	var tactics := state.player_tactics
+	if tactics.formation == formation:
+		return
+	tactics.formation = formation
+	tactics.starters.clear()
+	tactics.bench.clear()
+	_lineup_selected_slot = -1
+	_tactics_scroll_pos = 0
+	_save_tactics("Formacion cambiada a %s." % formation)
+
+func _on_option_pressed(key: String, value: int) -> void:
+	var tactics := state.player_tactics
+	if tactics.get_option(key) == value:
+		return
+	if _tactics_scroll != null:
+		_tactics_scroll_pos = _tactics_scroll.scroll_vertical
+	tactics.set_option(key, value)
+	_save_tactics("Tactica actualizada.")
+
+func _on_auto_lineup_pressed() -> void:
+	var tactics := state.player_tactics
+	tactics.starters.clear()
+	tactics.bench.clear()
+	_lineup_selected_slot = -1
+	_save_tactics("Once automatico aplicado.")
+
+func _on_lineup_row_pressed(slot: int, player_id: int, starter: bool) -> void:
+	var club := state.get_player_club()
+	var tactics := state.player_tactics
+	if _tactics_scroll != null:
+		_tactics_scroll_pos = _tactics_scroll.scroll_vertical
+	if not starter:
+		if _lineup_selected_slot < 0:
+			status_message = "Primero toca un titular y luego este suplente."
+			status_label.text = status_message
+			return
+		var selection := TeamLineup.select(club, tactics)
+		var xi: Array = selection["lineup"]
+		var bench_players: Array = selection["bench"]
+		var starter_slot := _lineup_selected_slot
+		if starter_slot < 0 or starter_slot >= xi.size():
+			return
+		var starter_id := int((xi[starter_slot] as PlayerData).id)
+		var starter_ids: Array[int] = []
+		for index in range(xi.size()):
+			var player_in_slot: PlayerData = xi[index]
+			if index == starter_slot:
+				starter_ids.append(player_id)
+			else:
+				starter_ids.append(int(player_in_slot.id))
+		var bench_ids: Array[int] = []
+		for index in range(mini(bench_players.size(), TeamLineup.BENCH_SIZE)):
+			var bench_player: PlayerData = bench_players[index]
+			if bench_player.id == player_id:
+				bench_ids.append(starter_id)
+			else:
+				bench_ids.append(int(bench_player.id))
+		tactics.starters = starter_ids
+		tactics.bench = bench_ids
+		_lineup_selected_slot = -1
+		_save_tactics("Cambio aplicado.")
+		return
+	if _lineup_selected_slot < 0:
+		_lineup_selected_slot = slot
+		_populate_content()
+		status_message = "Titular seleccionado. Toca otro titular para intercambiarlos o un suplente para cambiarlo."
+		status_label.text = status_message
+		return
+	if _lineup_selected_slot == slot:
+		_lineup_selected_slot = -1
+		_populate_content()
+		return
+	var other_selection := TeamLineup.select(club, tactics)
+	var current_xi: Array = other_selection["lineup"]
+	var swapped_ids: Array[int] = []
+	for index in range(current_xi.size()):
+		var player_in_slot: PlayerData = current_xi[index]
+		if index == _lineup_selected_slot:
+			swapped_ids.append(int((current_xi[slot] as PlayerData).id))
+		elif index == slot:
+			swapped_ids.append(int((current_xi[_lineup_selected_slot] as PlayerData).id))
+		else:
+			swapped_ids.append(int(player_in_slot.id))
+	tactics.starters = swapped_ids
+	tactics.bench.clear()
+	_lineup_selected_slot = -1
+	_save_tactics("Posiciones intercambiadas.")
+
+func _save_tactics(message: String) -> void:
+	SaveManager.save_state(state, _save_path)
+	status_message = message
+	_refresh()
+
 func _populate_results() -> void:
 	if state.last_results.is_empty():
 		var empty := UiKit.label("Aún no hay resultados. Pulsa JUGAR PARTIDO para disputar la primera jornada.", 18, UiKit.MUTED)
@@ -716,7 +965,19 @@ func _open_player_sheet(player: PlayerData) -> void:
 	title_box.add_child(name_label)
 	title_box.add_child(UiKit.label("%s · %d años" % [player.role_name(), player.age], 17, UiKit.MUTED))
 	top.add_child(title_box)
-	top.add_child(_chip("TITULAR" if starter else "SUPLENTE", Color("86d98c") if starter else Color("3f5446"), Color("07110b") if starter else UiKit.SOFT, 11))
+	var status_text := "TITULAR" if starter else "SUPLENTE"
+	var status_bg := Color("86d98c") if starter else Color("3f5446")
+	var status_fg := Color("07110b") if starter else UiKit.SOFT
+	if club != null:
+		if int(club.bans.get(player.id, 0)) > 0:
+			status_text = "SANCIONADO %d" % int(club.bans[player.id])
+			status_bg = Color("f29a90")
+			status_fg = Color("07110b")
+		elif int(club.injuries.get(player.id, 0)) > 0:
+			status_text = "LESIONADO %d" % int(club.injuries[player.id])
+			status_bg = Color("f0b35e")
+			status_fg = Color("07110b")
+	top.add_child(_chip(status_text, status_bg, status_fg, 11))
 
 	var summary := HBoxContainer.new()
 	summary.add_theme_constant_override("separation", 10)

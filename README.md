@@ -23,7 +23,14 @@ header, MEDIA and POTENCIAL blocks, eight attributes (finishing, passing, dribbl
 tackling, marking, pace, stamina, goalkeeping) with role-weighted ratings and the
 attack, defense, overall and potential summary (status from the best eleven by
 overall in a 1-4-4-2), plus matchday results with crests and a per-match detail view
-with scorers, assists and stats. Matches are played out by an event-based engine:
+with scorers, assists and stats. The TACTICAS tab edits the team: six formations
+(4-4-2, 4-3-3, 4-2-3-1, 3-5-2, 5-3-2, 4-1-4-1), six instructions in three steps each
+(mentality, tempo, width, pressing, defensive line and build-up), the eleven and the
+seven substitutes, with an out-of-position warning, a team rating and the list of
+suspended or injured players. Suspensions (one match for a red card or a fifth
+yellow) and injuries (one to four matches) come from the engine, are saved with the
+career and are served matchday by matchday. Matches are played out by an event-based
+engine:
 possession by thirds, passes, through balls, crosses, dribbles, tackles,
 interceptions, clearances, fouls, cards, corners, offsides and shots with xG, and the
 player attributes change what happens on the pitch. The live pixel match plays the
@@ -34,10 +41,14 @@ engine, a ticker with fouls, cards, corners and offsides, scorer and assist in t
 goal banner, a midfield restart after every chance, xG, corners, live stats, sound
 effects, a pause that freezes passes, animations and the clock, and a full-time
 summary with passes, accuracy, dribbles, tackles, fouls, corners, saves and cards.
+The match runs on a resumable engine: the clock advances minute by minute, the team
+lines on the pitch follow the chosen formation, the manager can open CAMBIOS to pick
+a starter and a substitute (up to five changes), and injuries force a change and show
+up in the ticker. Rival coaches set their formation and instructions for the matchup
+and make their own substitutions.
 Each world has 504 players with unique names.
 
-Next: lineups, formations, tactics and substitutions; transfers, finances, cups and
-Football Packs.
+Next: transfers, finances, cups and Football Packs.
 
 ## Tech stack
 
@@ -64,8 +75,9 @@ docs/          # design, architecture, roadmap, test plan
 Open the project in Godot 4.8 and press F5. The main menu lists three career slots.
 Creating a career lets you pick any club from the two divisions. Slots save to
 `user://careers/career_N.json`; an older single save is moved into slot 1 on first
-launch. Inside a career, JUGAR PARTIDO plays the next match in live pixel view
-(PAUSA, X1/X2/X4, SALTAR); SIMULAR JORNADA and SIMULAR TEMPORADA simulate instantly;
+launch. Inside a career, the TACTICAS tab edits the formation, the instructions and the
+lineup; JUGAR PARTIDO plays the next match in live pixel view (PAUSA, X1/X2/X4,
+CAMBIOS, SALTAR); SIMULAR JORNADA and SIMULAR TEMPORADA simulate instantly;
 GUARDAR and CARGAR use the career slot; MENU returns to the main menu. On desktop the
 window opens at 506x900 to fit the screen; F11, Esc or the PANTALLA button toggle
 fullscreen and the choice is saved in settings. Tap a player row in PLANTILLA to open
@@ -85,13 +97,14 @@ python tools/build_sfx.py
 godot --headless --path . -s tests/run_tests.gd
 ```
 
-239 checks: world generation with unique names, player attributes and role weights,
+311 checks: world generation with unique names, player attributes and role weights,
 calendar, 500 simulated matches with rich stats, match timeline, chance xG, attribute
 effects on results, per-match seeds, defense rating, live match flow, live match
 pause, 2,000-match calibration, ten-season top-vs-bottom spread, full season, squad
 roles, standings zones and form, save/load and save safety (backup recovery, corrupt
 and invalid files, migrations), determinism, club choice, career slots and migration,
-settings round-trip and squad sorting.
+settings round-trip and squad sorting, lineups and formations, tactic effects,
+discipline, tactics save, AI coach and live substitutions (engine and view).
 
 ## License
 

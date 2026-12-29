@@ -31,6 +31,14 @@ func _run() -> void:
 	_test_settings()
 	_test_squad_sorting()
 	await _test_live_pause()
+	_test_lineups()
+	_test_tactics_effects()
+	_test_formations()
+	_test_discipline()
+	_test_tactics_save()
+	_test_ai_coach()
+	_test_live_subs()
+	await _test_live_subs_view()
 	_test_calibration()
 	if failures == 0:
 		print("\nALL TESTS PASSED (%d checks)" % checks)
@@ -447,6 +455,12 @@ func _test_match_timeline() -> void:
 					offside_counts[club_id] += 1
 				"clearance":
 					pass
+				"sub":
+					if event.get("out", "") == "" or int(event.get("out_id", -1)) < 0:
+						structure_ok = false
+				"injury":
+					if int(event.get("out_matches", 0)) < 1 or int(event.get("out_matches", 0)) > 4:
+						structure_ok = false
 				_:
 					structure_ok = false
 		if not halftime_seen:
@@ -670,15 +684,19 @@ func _test_match_seeds() -> void:
 	career_a.play_next_matchday()
 	career_b.play_next_matchday()
 	var untouched := career_a.last_results.size() == career_b.last_results.size() and career_a.last_results.size() == 12
+	var compared := 0
 	if untouched:
 		for index in range(career_a.last_results.size()):
 			var ra: Dictionary = career_a.last_results[index]
 			var rb: Dictionary = career_b.last_results[index]
+			if int(ra["home_id"]) in [1, 14] or int(ra["away_id"]) in [1, 14]:
+				continue
+			compared += 1
 			if int(ra["home_id"]) != int(rb["home_id"]) or int(ra["away_id"]) != int(rb["away_id"]) or int(ra["home_goals"]) != int(rb["home_goals"]) or int(ra["away_goals"]) != int(rb["away_goals"]):
 				untouched = false
 			if float((ra["stats"]["home"] as Dictionary)["xg"]) != float((rb["stats"]["home"] as Dictionary)["xg"]) or int((ra["stats"]["home"] as Dictionary)["passes"]) != int((rb["stats"]["home"] as Dictionary)["passes"]):
 				untouched = false
-	_check(untouched, "every match in a matchday has its own seed (player club choice does not shift other results)")
+	_check(untouched and compared >= 8, "every match in a matchday has its own seed (player club choice does not shift other results)")
 
 func _test_live_match_flow() -> void:
 	print("\n[live match flow]")
@@ -1268,6 +1286,572 @@ func _test_live_pause() -> void:
 	view._on_pause_pressed()
 	await create_timer(0.15).timeout
 	_check(view._freeze_timer < freeze_before, "the celebration timer resumes after unpausing")
+	root.remove_child(view)
+	view.free()
+
+func _tactics(formation: String, options: Dictionary) -> TeamTactics:
+	var tactics := TeamTactics.new()
+	tactics.formation = formation
+	for key in options:
+		tactics.set_option(str(key), int(options[key]))
+	return tactics
+
+func _formation_squad(club_id: int) -> ClubData:
+	var club := ClubData.new()
+	club.id = club_id
+	club.name = "Squad %d" % club_id
+	var plan := ["GK", "GK", "GK", "DF", "DF", "DF", "DF", "DF", "DF", "DF", "MF", "MF", "MF", "MF", "MF", "MF", "MF", "FW", "FW", "FW", "FW"]
+	for index in range(plan.size()):
+		var player := PlayerData.new()
+		player.id = club_id * 100 + index
+		player.name = "Sq %d %d" % [club_id, index]
+		player.position = str(plan[index])
+		player.role = str(PlayerData.LINE_ROLES[player.position])
+		for key in PlayerData.ATTRIBUTE_KEYS:
+			player.set(StringName(str(key)), 60)
+		player.attack = 60
+		player.defense = 60
+		player.overall = 60
+		player.potential = 60
+		club.players.append(player)
+	return club
+
+func _tactic_totals() -> Dictionary:
+	return {"goals": 0, "xg": 0.0, "xg_against": 0.0, "shots": 0, "shots_against": 0, "passes": 0.0, "passes_completed": 0.0, "corners": 0, "corners_against": 0, "offsides": 0, "fouls": 0, "fouls_against": 0, "headers": 0, "headers_against": 0}
+
+func _add_tactic_sample(entry: Dictionary, result: MatchResult, side: String) -> void:
+	var stats: Dictionary = result.stats[side]
+	var other_stats: Dictionary = result.stats["away" if side == "home" else "home"]
+	entry["goals"] = int(entry["goals"]) + int(stats["goals"])
+	entry["xg"] = float(entry["xg"]) + float(stats["xg"])
+	entry["xg_against"] = float(entry["xg_against"]) + float(other_stats["xg"])
+	entry["shots"] = int(entry["shots"]) + int(stats["shots"])
+	entry["shots_against"] = int(entry["shots_against"]) + int(other_stats["shots"])
+	entry["passes"] = float(entry["passes"]) + float(stats["passes"])
+	entry["passes_completed"] = float(entry["passes_completed"]) + float(stats["passes_completed"])
+	entry["corners"] = int(entry["corners"]) + int(stats["corners"])
+	entry["corners_against"] = int(entry["corners_against"]) + int(other_stats["corners"])
+	entry["offsides"] = int(entry["offsides"]) + int(stats["offsides"])
+	entry["fouls"] = int(entry["fouls"]) + int(stats["fouls"])
+	entry["fouls_against"] = int(entry["fouls_against"]) + int(other_stats["fouls"])
+	for chance in result.chances:
+		var c: Dictionary = chance
+		var scenario := str(c.get("scenario", ""))
+		if scenario == "cross_header" or scenario == "corner_header" or scenario == "header":
+			if str(c["side"]) == side:
+				entry["headers"] = int(entry["headers"]) + 1
+			else:
+				entry["headers_against"] = int(entry["headers_against"]) + 1
+
+func _duel_tactics(a: ClubData, b: ClubData, tactics_a: TeamTactics, tactics_b: TeamTactics, matches: int, seed_value: int) -> Dictionary:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	var totals := {"a": _tactic_totals(), "b": _tactic_totals()}
+	for index in range(matches):
+		var a_home := index % 2 == 0
+		var home: ClubData = a if a_home else b
+		var away: ClubData = b if a_home else a
+		var home_tactics: TeamTactics = tactics_a if a_home else tactics_b
+		var away_tactics: TeamTactics = tactics_b if a_home else tactics_a
+		var result := MatchSimulator.simulate(home, away, rng, home_tactics, away_tactics)
+		_add_tactic_sample(totals["a" if a_home else "b"], result, "home")
+		_add_tactic_sample(totals["b" if a_home else "a"], result, "away")
+	return totals
+
+func _accuracy(totals: Dictionary) -> float:
+	return float(totals["passes_completed"]) / maxf(1.0, float(totals["passes"]))
+
+func _test_lineups() -> void:
+	print("\n[lineups]")
+	var state := GameState.create_new(1030, 3)
+	var club := state.get_player_club()
+	var tactics := state.player_tactics
+	var selection := TeamLineup.select(club, tactics)
+	var xi: Array = selection["lineup"]
+	var bench: Array = selection["bench"]
+	var fits: Array = selection["fits"]
+	var ids := {}
+	var unique := true
+	for player in xi:
+		var p: PlayerData = player
+		if ids.has(p.id):
+			unique = false
+		ids[p.id] = true
+	_check(xi.size() == 11 and unique, "auto lineup picks eleven different players")
+	_check((xi[0] as PlayerData).position == "GK" and float(fits[0]) > 0.99, "auto lineup starts with a natural keeper")
+	_check((selection["warnings"] as Array).is_empty(), "auto lineup has nobody out of position")
+	_check(bench.size() == 7 and (bench[0] as PlayerData).position == "GK", "bench keeps a reserve keeper plus six outfield players")
+	var bench_ok := true
+	for player in bench:
+		var p: PlayerData = player
+		if ids.has(p.id):
+			bench_ok = false
+	_check(bench_ok, "bench never repeats a starter")
+	var rating := int(selection["rating"])
+	_check(rating >= 40 and rating <= 95, "lineup rating is sane (%d)" % rating)
+	var auto_ids: Array[int] = []
+	for player in xi:
+		auto_ids.append((player as PlayerData).id)
+	var swapped := tactics.copy()
+	swapped.starters = auto_ids.duplicate()
+	var swap_first := swapped.starters[0]
+	swapped.starters[0] = swapped.starters[10]
+	swapped.starters[10] = swap_first
+	var bad := TeamLineup.select(club, swapped)
+	_check((bad["warnings"] as Array).has(0) and (bad["warnings"] as Array).has(10) and float((bad["fits"] as Array)[0]) < 1.0, "a striker in goal and a keeper up front are flagged out of position")
+	_check(int(bad["rating"]) < rating, "playing out of position lowers the lineup rating")
+	var same_line := tactics.copy()
+	same_line.starters = auto_ids.duplicate()
+	var swap_second := same_line.starters[1]
+	same_line.starters[1] = same_line.starters[2]
+	same_line.starters[2] = swap_second
+	var same_selection := TeamLineup.select(club, same_line)
+	_check((same_selection["warnings"] as Array).is_empty() and int(same_selection["rating"]) == rating and (same_selection["lineup"] as Array)[1].id == auto_ids[2], "swapping two players on the same line keeps the rating")
+	var banned_id := auto_ids[0]
+	club.bans[banned_id] = 1
+	var after_ban := TeamLineup.select(club, same_line)
+	var banned_absent := true
+	for player in after_ban["lineup"]:
+		if (player as PlayerData).id == banned_id:
+			banned_absent = false
+	_check(banned_absent and (after_ban["lineup"] as Array).size() == 11, "a banned starter is left out and the manual lineup falls back to automatic")
+	var eleven := club.starting_eleven()
+	_check((eleven[0] as PlayerData).position == "GK" and (eleven[0] as PlayerData).id != banned_id, "starting eleven replaces a banned keeper with the reserve")
+	club.bans.erase(banned_id)
+	var manual_bench := tactics.copy()
+	manual_bench.starters = auto_ids.duplicate()
+	var bench_ids: Array[int] = []
+	for player in bench:
+		bench_ids.append((player as PlayerData).id)
+	manual_bench.bench = bench_ids
+	var manual_selection := TeamLineup.select(club, manual_bench)
+	var bench_same := true
+	for index in range(7):
+		if (manual_selection["bench"] as Array)[index].id != bench_ids[index]:
+			bench_same = false
+	_check(bench_same, "a manual bench is respected")
+	for player in club.players:
+		if player.position == "DF":
+			club.bans[player.id] = 2
+	var thin := TeamLineup.select(club, tactics)
+	_check((thin["warnings"] as Array).size() >= 4 and (thin["lineup"] as Array).size() == 11, "with every defender banned the lineup still fills eleven slots and warns about it")
+	club.bans.clear()
+
+func _test_tactics_effects() -> void:
+	print("\n[tactics effects]")
+	var team_a := _formation_squad(11)
+	var team_b := _formation_squad(12)
+	var matches := 240
+	var mentality := _duel_tactics(team_a, team_b, _tactics("4-4-2", {"mentality": 2}), _tactics("4-4-2", {"mentality": 0}), matches, 601)
+	var shots_a := float(mentality["a"]["shots"])
+	var shots_b := float(mentality["b"]["shots"])
+	var xg_a := float(mentality["a"]["xg"])
+	var xg_b := float(mentality["b"]["xg"])
+	_check(xg_a > xg_b * 1.12 and shots_a > shots_b * 1.15, "attacking mentality creates clearly more shots and xG than defensive (%.1f vs %.1f xG)" % [xg_a / matches, xg_b / matches])
+	var tempo := _duel_tactics(team_a, team_b, _tactics("4-4-2", {"tempo": 2}), _tactics("4-4-2", {"tempo": 0}), matches, 602)
+	_check(float(tempo["a"]["shots"]) > float(tempo["b"]["shots"]) * 1.06 and _accuracy(tempo["a"]) < _accuracy(tempo["b"]) - 0.02, "fast tempo shoots more and passes worse than slow tempo (%.1f vs %.1f shots, %.3f vs %.3f accuracy)" % [float(tempo["a"]["shots"]) / matches, float(tempo["b"]["shots"]) / matches, _accuracy(tempo["a"]), _accuracy(tempo["b"])])
+	var width := _duel_tactics(team_a, team_b, _tactics("4-4-2", {"width": 2}), _tactics("4-4-2", {"width": 0}), matches, 603)
+	_check(float(width["a"]["headers"]) > float(width["b"]["headers"]) * 1.2 and float(width["a"]["corners"]) > float(width["b"]["corners"]) * 1.05, "wide play produces clearly more crosses, headers and corners (%.0f vs %.0f headers)" % [float(width["a"]["headers"]) / matches, float(width["b"]["headers"]) / matches])
+	var pressing := _duel_tactics(team_a, team_b, _tactics("4-4-2", {"pressing": 2}), _tactics("4-4-2", {"pressing": 0}), matches, 604)
+	_check(_accuracy(pressing["b"]) < _accuracy(pressing["a"]) - 0.008 and float(pressing["a"]["fouls"]) > float(pressing["b"]["fouls"]) * 1.1, "high pressing lowers the opponent pass accuracy and commits more fouls (%.3f vs %.3f)" % [_accuracy(pressing["b"]), _accuracy(pressing["a"])])
+	var line := _duel_tactics(team_a, team_b, _tactics("4-4-2", {"line": 2}), _tactics("4-4-2", {"line": 0}), matches, 605)
+	_check(float(line["a"]["xg_against"]) > float(line["b"]["xg_against"]) * 1.06, "a high defensive line concedes clearly more xG than a deep one (%.2f vs %.2f)" % [float(line["a"]["xg_against"]) / matches, float(line["b"]["xg_against"]) / matches])
+	var build := _duel_tactics(team_a, team_b, _tactics("4-4-2", {"build_up": 2}), _tactics("4-4-2", {"build_up": 0}), matches, 606)
+	_check(_accuracy(build["a"]) < _accuracy(build["b"]) - 0.015 and int(build["a"]["offsides"]) > int(build["b"]["offsides"]) + 48, "direct build-up passes worse and falls offside more than short build-up (%.3f vs %.3f)" % [_accuracy(build["a"]), _accuracy(build["b"])])
+
+func _test_formations() -> void:
+	print("\n[formations]")
+	var shapes_ok := true
+	for formation in TeamTactics.FORMATION_ORDER:
+		var data: Dictionary = TeamTactics.FORMATIONS[formation]
+		if (data["lines"] as Array).size() != 11 or (data["labels"] as Array).size() != 11 or (data["lanes"] as Array).size() != 11 or (data["depths"] as Array).size() != 11:
+			shapes_ok = false
+		if str((data["lines"] as Array)[0]) != "GK":
+			shapes_ok = false
+		var probe := _tactics(formation, {})
+		var counts := probe.counts()
+		if int(counts["df"]) + int(counts["mf"]) + int(counts["fw"]) != 10:
+			shapes_ok = false
+	_check(shapes_ok and TeamTactics.FORMATION_ORDER.size() == 6, "all six formations define eleven slots with keeper first")
+	var state := GameState.create_new(1037, 4)
+	var club := state.get_player_club()
+	var lineups_ok := true
+	for formation in TeamTactics.FORMATION_ORDER:
+		var selection := TeamLineup.select(club, _tactics(formation, {}))
+		var lineup: Array = selection["lineup"]
+		var counts := _tactics(formation, {}).counts()
+		var natural := true
+		var slots := 0
+		for line in (TeamTactics.FORMATIONS[formation]["lines"] as Array):
+			if (lineup[slots] as PlayerData).position != str(line):
+				natural = false
+			slots += 1
+		if lineup.size() != 11 or (selection["warnings"] as Array).size() != 0 or not natural or (selection["bench"] as Array).size() != 7:
+			lineups_ok = false
+		if int(counts["fw"]) < 1 or int(counts["df"]) < 3:
+			lineups_ok = false
+	_check(lineups_ok, "every formation picks a natural eleven and a full bench from the squad")
+	var matches := 240
+	var solid := _duel_tactics(_formation_squad(13), _formation_squad(14), _tactics("5-3-2", {}), _tactics("3-5-2", {}), matches, 607)
+	_check(float(solid["a"]["xg_against"]) < float(solid["b"]["xg_against"]) * 0.96, "five at the back concedes clearly less xG than three at the back (%.2f vs %.2f)" % [float(solid["a"]["xg_against"]) / matches, float(solid["b"]["xg_against"]) / matches])
+	var attacking := _duel_tactics(_formation_squad(15), _formation_squad(16), _tactics("4-3-3", {}), _tactics("4-1-4-1", {}), matches, 608)
+	_check(float(attacking["a"]["shots"]) > float(attacking["b"]["shots"]) * 1.08, "three forwards produce more shots than a lone striker (%.1f vs %.1f)" % [float(attacking["a"]["shots"]) / matches, float(attacking["b"]["shots"]) / matches])
+
+func _test_discipline() -> void:
+	print("\n[discipline]")
+	var club := _formation_squad(77)
+	var player := club.players[3]
+	var yellow_event := [{"type": "yellow", "club_id": 77, "player_id": player.id, "minute": 20}]
+	for _match in range(4):
+		club.finish_matchday(yellow_event, 77)
+	_check(club.bans.is_empty() and int(club.yellows.get(player.id, 0)) == 4, "four yellows do not ban a player yet")
+	club.finish_matchday(yellow_event, 77)
+	_check(int(club.bans.get(player.id, 0)) == 1 and int(club.yellows.get(player.id, 0)) == 0, "a fifth yellow triggers a one-match ban and resets the count")
+	club.finish_matchday([], 77)
+	_check(club.bans.is_empty(), "the ban is served after one matchday")
+	var red_event := [{"type": "red", "club_id": 77, "player_id": player.id, "minute": 55}]
+	club.finish_matchday(red_event, 77)
+	_check(club.is_unavailable(player.id) and int(club.bans.get(player.id, 0)) == 1, "a red card bans the player for the next match")
+	var selection := TeamLineup.select(club, TeamTactics.new())
+	var banned_absent := true
+	for starter in selection["lineup"]:
+		if (starter as PlayerData).id == player.id:
+			banned_absent = false
+	_check(banned_absent, "the banned player is left out of the lineup")
+	club.finish_matchday([], 77)
+	_check(not club.is_unavailable(player.id), "the player is available again after the ban")
+	var double_event := [{"type": "yellow", "club_id": 77, "player_id": player.id, "minute": 30}, {"type": "red", "club_id": 77, "player_id": player.id, "minute": 70}]
+	club.finish_matchday(double_event, 77)
+	_check(int(club.bans.get(player.id, 0)) == 1, "a second yellow in the same match is a single one-match ban")
+	club.finish_matchday([], 77)
+	club.yellows.clear()
+	var injury_event := [{"type": "injury", "club_id": 77, "player_id": player.id, "minute": 40, "out_matches": 3}]
+	club.finish_matchday(injury_event, 77)
+	_check(int(club.injuries.get(player.id, 0)) == 3 and club.is_unavailable(player.id), "an injury keeps the player out for the reported matches")
+	club.finish_matchday([], 77)
+	club.finish_matchday([], 77)
+	_check(club.is_unavailable(player.id) and int(club.injuries.get(player.id, 0)) == 1, "the injury countdown goes down one match at a time")
+	club.finish_matchday([], 77)
+	_check(not club.is_unavailable(player.id), "the player returns when the injury countdown ends")
+	var state := GameState.create_new(1031)
+	var guards := 0
+	var any_ban := false
+	var any_injury := false
+	var values_ok := true
+	var absent_ok := true
+	var seen_yellows_ok := true
+	while not state.is_season_finished() and guards < 30:
+		state.play_next_matchday()
+		guards += 1
+		for league in state.leagues:
+			for team in league.clubs:
+				for value in team.bans.values():
+					if int(value) < 1 or int(value) > 4:
+						values_ok = false
+				if not team.bans.is_empty():
+					any_ban = true
+				for value in team.injuries.values():
+					if int(value) < 1 or int(value) > 4:
+						values_ok = false
+				if not team.injuries.is_empty():
+					any_injury = true
+				for value in team.yellows.values():
+					if int(value) < 0 or int(value) > 4:
+						seen_yellows_ok = false
+				if not team.bans.is_empty() or not team.injuries.is_empty():
+					for starter in team.starting_eleven():
+						if team.is_unavailable(starter.id):
+							absent_ok = false
+	_check(values_ok, "bans and injuries always stay within one to four matches")
+	_check(any_ban and any_injury, "a full season produces real suspensions and injuries")
+	_check(seen_yellows_ok, "yellow counts stay below the five-card ban")
+	_check(absent_ok, "no unavailable player starts a match")
+
+func _test_tactics_save() -> void:
+	print("\n[tactics save]")
+	var state := GameState.create_new(1032, 5)
+	var tactics := state.player_tactics
+	tactics.formation = "4-3-3"
+	tactics.set_option("mentality", 2)
+	tactics.set_option("tempo", 0)
+	tactics.set_option("width", 2)
+	tactics.set_option("pressing", 2)
+	tactics.set_option("line", 0)
+	tactics.set_option("build_up", 2)
+	var club := state.get_player_club()
+	var selection := TeamLineup.select(club, tactics)
+	var starter_ids: Array[int] = []
+	for starter in selection["lineup"]:
+		starter_ids.append((starter as PlayerData).id)
+	var bench_ids: Array[int] = []
+	for bench_player in selection["bench"]:
+		bench_ids.append((bench_player as PlayerData).id)
+	tactics.starters = starter_ids
+	tactics.bench = bench_ids
+	state.play_next_matchday()
+	state.play_next_matchday()
+	var saved := SaveManager.save_state(state, TEST_SAVE_PATH)
+	var loaded := SaveManager.load_state(TEST_SAVE_PATH)
+	_check(saved and loaded != null, "career with custom tactics saves and loads")
+	if loaded != null:
+		var lt := loaded.player_tactics
+		_check(lt.formation == "4-3-3" and lt.mentality == 2 and lt.tempo == 0 and lt.width == 2 and lt.pressing == 2 and lt.line == 0 and lt.build_up == 2, "formation and instructions survive the roundtrip")
+		var ids_same := lt.starters == starter_ids and lt.bench == bench_ids
+		_check(ids_same, "custom starters and bench survive the roundtrip")
+		var discipline_same := true
+		for league in state.leagues:
+			var other_league := loaded.get_league(league.division)
+			for team in league.clubs:
+				var other_team := other_league.get_club(team.id)
+				if other_team.bans != team.bans or other_team.injuries != team.injuries or other_team.yellows != team.yellows:
+					discipline_same = false
+		_check(discipline_same, "bans, injuries and yellow counts survive the roundtrip")
+		var setup := loaded.prepare_player_match()
+		var managed := int(setup["managed_side"])
+		var used_tactics: TeamTactics = setup["home_tactics"] if managed == 0 else setup["away_tactics"]
+		var rival_tactics: TeamTactics = setup["away_tactics"] if managed == 0 else setup["home_tactics"]
+		_check(used_tactics != null and used_tactics.formation == "4-3-3" and rival_tactics != null, "the saved tactics are used for the next live match")
+		loaded.play_next_matchday()
+		_check(loaded.get_player_league().matchday == 3, "loaded career keeps playing with custom tactics")
+	var base := "user://golvento_test_tactics.json"
+	_remove_test_file(base)
+	_write_text(base, JSON.stringify(state.to_dict()))
+	_check(str(SaveManager.load_state_report(base)["error"]) == "", "a saved career with tactics passes validation")
+	var bad_formation: Dictionary = JSON.parse_string(JSON.stringify(state.to_dict()))
+	bad_formation["player_tactics"]["formation"] = "9-9-9"
+	_write_text(base, JSON.stringify(bad_formation))
+	_check(str(SaveManager.load_state_report(base)["error"]) == "invalid", "an unknown formation is rejected")
+	var bad_option: Dictionary = JSON.parse_string(JSON.stringify(state.to_dict()))
+	bad_option["player_tactics"]["mentality"] = 7
+	_write_text(base, JSON.stringify(bad_option))
+	_check(str(SaveManager.load_state_report(base)["error"]) == "invalid", "an out-of-range instruction is rejected")
+	var bad_starters: Dictionary = JSON.parse_string(JSON.stringify(state.to_dict()))
+	bad_starters["player_tactics"]["starters"] = "abc"
+	_write_text(base, JSON.stringify(bad_starters))
+	_check(str(SaveManager.load_state_report(base)["error"]) == "invalid", "a malformed lineup is rejected")
+	var bad_ban: Dictionary = JSON.parse_string(JSON.stringify(state.to_dict()))
+	bad_ban["leagues"][0]["clubs"][0]["bans"] = {"1": -2}
+	_write_text(base, JSON.stringify(bad_ban))
+	_check(str(SaveManager.load_state_report(base)["error"]) == "invalid", "a negative ban is rejected")
+	var legacy_data: Dictionary = JSON.parse_string(JSON.stringify(state.to_dict()))
+	legacy_data.erase("player_tactics")
+	for league_entry in legacy_data["leagues"]:
+		for club_entry in (league_entry as Dictionary)["clubs"]:
+			var club_dict: Dictionary = club_entry
+			club_dict.erase("bans")
+			club_dict.erase("injuries")
+			club_dict.erase("yellows")
+	_write_text(base, JSON.stringify(legacy_data))
+	var legacy_report := SaveManager.load_state_report(base)
+	var legacy_state := legacy_report["state"] as GameState
+	_check(legacy_state != null and str(legacy_report["error"]) == "" and legacy_state.player_tactics.is_default() and legacy_state.player_tactics.starters.is_empty(), "old saves without tactics or discipline load with defaults")
+	_remove_test_file(base)
+	_remove_test_file(TEST_SAVE_PATH)
+
+func _test_ai_coach() -> void:
+	print("\n[ai coach]")
+	var state := GameState.create_new(1033)
+	var first := state.get_league(1)
+	var top := first.clubs[0]
+	var bottom := first.clubs[0]
+	for club in first.clubs:
+		if club.overall_rating() > top.overall_rating():
+			top = club
+		if club.overall_rating() < bottom.overall_rating():
+			bottom = club
+	var underdog := AiCoach.tactics_for(bottom, top)
+	var favourite := AiCoach.tactics_for(top, bottom)
+	_check(underdog.mentality == 0 and (underdog.formation == "5-3-2" or underdog.formation == "4-1-4-1"), "the weaker side sets up defensively against a stronger rival (%s)" % underdog.formation)
+	_check(favourite.mentality == 2 and (favourite.formation == "4-3-3" or favourite.formation == "4-2-3-1"), "the stronger side attacks against a weaker rival (%s)" % favourite.formation)
+	var formations := {}
+	var mentalities := {}
+	var options_ok := true
+	for league in state.leagues:
+		for club in league.clubs:
+			for opponent in state.get_league(1).clubs:
+				var tactics := AiCoach.tactics_for(club, opponent)
+				formations[tactics.formation] = true
+				mentalities[tactics.mentality] = true
+				for key in ["tempo", "width", "pressing", "line", "build_up"]:
+					var value := tactics.get_option(key)
+					if value < 0 or value > 2:
+						options_ok = false
+	_check(formations.size() >= 3 and mentalities.size() >= 2, "AI coaches vary formations and mentalities with the matchup (%d formations)" % formations.size())
+	_check(options_ok, "AI coaches always choose valid instructions")
+	var striker := top.players[0]
+	for player in top.players:
+		if player.position == "FW" and player.finishing > striker.finishing:
+			striker = player
+	top.bans[striker.id] = 1
+	var ai_tactics := AiCoach.tactics_for(top, null)
+	var ai_selection := TeamLineup.select(top, ai_tactics)
+	var striker_absent := true
+	var ai_natural := true
+	for starter in ai_selection["lineup"]:
+		if (starter as PlayerData).id == striker.id:
+			striker_absent = false
+	_check(striker_absent and (ai_selection["lineup"] as Array).size() == 11, "an AI coach drops a suspended striker from his eleven")
+	for index in range(11):
+		var expected_line := str((TeamTactics.FORMATIONS[ai_tactics.formation]["lines"] as Array)[index])
+		if ((ai_selection["lineup"] as Array)[index] as PlayerData).position != expected_line:
+			ai_natural = false
+	_check(ai_natural or (ai_selection["warnings"] as Array).size() > 0, "AI lineups follow the chosen formation")
+	top.bans.erase(striker.id)
+
+func _test_live_subs() -> void:
+	print("\n[live substitutions]")
+	var state := GameState.create_new(1034, 7)
+	var setup := state.prepare_player_match()
+	var home := setup["home"] as ClubData
+	var away := setup["away"] as ClubData
+	var seed_value := int(setup["match_seed"])
+	var managed := int(setup["managed_side"])
+	var home_tactics: TeamTactics = setup["home_tactics"]
+	var away_tactics: TeamTactics = setup["away_tactics"]
+	var full_rng := RandomNumberGenerator.new()
+	full_rng.seed = seed_value
+	var full := MatchSimulator.create_engine(home, away, full_rng, home_tactics, away_tactics, managed)
+	var full_result := full.play()
+	var prepared := setup["result"] as MatchResult
+	var prepared_same := full_result.home_goals == prepared.home_goals and full_result.away_goals == prepared.away_goals and full_result.chances.size() == prepared.chances.size() and absf(float(full_result.stats["home"]["xg"]) - float(prepared.stats["home"]["xg"])) < 0.001 and full_result.timeline.size() == prepared.timeline.size()
+	_check(prepared_same, "the prepared match equals a fresh engine replay with the same seed and tactics")
+	var chunk_rng := RandomNumberGenerator.new()
+	chunk_rng.seed = seed_value
+	var chunked := MatchSimulator.create_engine(home, away, chunk_rng, home_tactics, away_tactics, managed)
+	chunked.begin()
+	for stop in [5.0, 10.0, 20.0, 30.0, 45.0, 46.0, 55.0, 62.0, 70.0, 80.0, 90.0]:
+		chunked.run_to(stop)
+	var chunk_result := chunked.get_result()
+	var same := chunk_result.home_goals == full_result.home_goals and chunk_result.away_goals == full_result.away_goals and chunk_result.chances.size() == full_result.chances.size() and chunk_result.timeline.size() == full_result.timeline.size()
+	if same:
+		for index in range(full_result.chances.size()):
+			var ca: Dictionary = full_result.chances[index]
+			var cb: Dictionary = chunk_result.chances[index]
+			if int(ca["minute"]) != int(cb["minute"]) or str(ca["outcome"]) != str(cb["outcome"]) or absf(float(ca["xg"]) - float(cb["xg"])) > 0.001 or int(ca["player_id"]) != int(cb["player_id"]) or int(ca["assister_id"]) != int(cb["assister_id"]):
+				same = false
+		for key in ["shots", "on_target", "goals", "passes", "passes_completed", "fouls", "yellow", "red", "corners", "offsides", "saves", "possession"]:
+			if int(full_result.stats["home"][key]) != int(chunk_result.stats["home"][key]) or int(full_result.stats["away"][key]) != int(chunk_result.stats["away"][key]):
+				same = false
+		if absf(float(full_result.stats["away"]["xg"]) - float(chunk_result.stats["away"]["xg"])) > 0.001:
+			same = false
+	_check(same, "running the engine in minute chunks produces the same match as one full run")
+	var sub_rng := RandomNumberGenerator.new()
+	sub_rng.seed = seed_value
+	var engine := MatchSimulator.create_engine(home, away, sub_rng, home_tactics, away_tactics, managed)
+	engine.begin()
+	engine.run_to(30.0)
+	var lineup_before: Array = engine.lineup(managed)
+	var outgoing: PlayerData = lineup_before[5]
+	var incoming: PlayerData = (engine.bench(managed) as Array)[0]
+	var timeline_before := engine.get_result().timeline.size()
+	var made := engine.substitute(managed, outgoing.id, incoming.id)
+	var lineup_after: Array = engine.lineup(managed)
+	var bench_after: Array = engine.bench(managed)
+	var bench_has_incoming := false
+	for bench_player in bench_after:
+		if (bench_player as PlayerData).id == incoming.id:
+			bench_has_incoming = true
+	var timeline_now: Array = engine.get_result().timeline
+	var last_event: Dictionary = timeline_now[timeline_now.size() - 1]
+	_check(made and (lineup_after[5] as PlayerData).id == incoming.id and engine.subs_used(managed) == 1, "a live substitution swaps the chosen starter for a bench player")
+	_check(not bench_has_incoming and timeline_now.size() == timeline_before + 1 and str(last_event["type"]) == "sub" and int(last_event["out_id"]) == outgoing.id and int(last_event["player_id"]) == incoming.id, "the substitution is logged with both players and leaves the bench")
+	_check(not engine.substitute(managed, 999999, 888888) and not engine.substitute(managed, incoming.id, outgoing.id), "invalid substitutions are refused")
+	var after_result := engine.run_to(90.0)
+	var last_after: Dictionary = after_result.timeline[after_result.timeline.size() - 1]
+	var events_sum := int(after_result.stats["home"]["goals"]) + int(after_result.stats["away"]["goals"])
+	_check(str(last_after["type"]) == "fulltime" and int(last_after["minute"]) == 90 and after_result.events.size() == events_sum and after_result.home_goals == int(after_result.stats["home"]["goals"]) and after_result.away_goals == int(after_result.stats["away"]["goals"]), "the match continues after the substitution and finishes consistently")
+	_check(not engine.substitute(managed, outgoing.id, incoming.id), "no substitutions are allowed after fulltime")
+	var limit_rng := RandomNumberGenerator.new()
+	limit_rng.seed = seed_value + 1
+	var limit_engine := MatchSimulator.create_engine(home, away, limit_rng, home_tactics, away_tactics, managed)
+	limit_engine.begin()
+	limit_engine.run_to(20.0)
+	var accepted := 0
+	for _attempt in range(7):
+		var current_lineup: Array = limit_engine.lineup(managed)
+		var current_bench: Array = limit_engine.bench(managed)
+		if current_bench.is_empty():
+			break
+		if limit_engine.substitute(managed, (current_lineup[6] as PlayerData).id, (current_bench[0] as PlayerData).id):
+			accepted += 1
+	_check(accepted == 5 and limit_engine.subs_left(managed) == 0, "a team can make at most five substitutions (%d)" % accepted)
+	var auto_ok := true
+	var managed_home_subs := 0
+	var ai_tactical_subs := 0
+	var league := state.get_player_league()
+	var home_club := league.get_club(state.player_club_id)
+	var rivals: Array = []
+	for club in league.clubs:
+		if club.id != state.player_club_id:
+			rivals.append(club)
+	for index in range(10):
+		var rival: ClubData = rivals[index % rivals.size()]
+		var a_rng := MatchSimulator.match_rng(900, 1, 1, index, home_club.id, rival.id)
+		var b_rng := MatchSimulator.match_rng(900, 1, 1, index, home_club.id, rival.id)
+		var a_engine := MatchSimulator.create_engine(home_club, rival, a_rng, state.player_tactics, AiCoach.tactics_for(rival, home_club), 0)
+		var b_engine := MatchSimulator.create_engine(home_club, rival, b_rng, state.player_tactics, AiCoach.tactics_for(rival, home_club), -1)
+		var a_result := a_engine.play()
+		var b_result := b_engine.play()
+		for timeline in [a_result.timeline, b_result.timeline]:
+			var entries: Array = timeline
+			for entry_index in range(entries.size()):
+				var event: Dictionary = entries[entry_index]
+				if str(event.get("type", "")) != "sub":
+					continue
+				if str(event.get("side", "")) != "home":
+					continue
+				var after_injury := false
+				if entry_index > 0:
+					var previous: Dictionary = entries[entry_index - 1]
+					after_injury = str(previous.get("type", "")) == "injury" and int(previous.get("club_id", -1)) == home_club.id and int(previous.get("player_id", -1)) == int(event.get("out_id", -2))
+				if is_same(timeline, a_result.timeline):
+					if after_injury:
+						continue
+					managed_home_subs += 1
+				else:
+					if not after_injury:
+						ai_tactical_subs += 1
+	_check(managed_home_subs == 0, "the engine never makes tactical substitutions for the manager unless the AI controls the team (%d)" % managed_home_subs)
+	_check(ai_tactical_subs > 0, "AI coaches make substitutions on their own (%d in ten matches)" % ai_tactical_subs)
+
+func _test_live_subs_view() -> void:
+	print("\n[live substitutions view]")
+	var state := GameState.create_new(1036, 7)
+	var setup := state.prepare_player_match()
+	var view := MatchView.new(setup)
+	root.add_child(view)
+	await process_frame
+	var engine: MatchEngine = view._engine
+	_check(engine != null, "the live view drives its own resumable match engine")
+	if engine == null:
+		root.remove_child(view)
+		view.free()
+		return
+	var managed := int(setup["managed_side"])
+	view._next_chance = 9999
+	view._next_timeline = 9999
+	await create_timer(0.3).timeout
+	var minute_before: float = view._minute
+	view._on_subs_pressed()
+	await process_frame
+	_check(view._subs_overlay.visible and view._paused, "CAMBIOS pauses the match and opens the bench panel")
+	_check(view._engine.subs_used(managed) == 0, "no substitutions happen before the manager acts")
+	var out_player: PlayerData = engine.lineup(managed)[5]
+	var bench_player: PlayerData = (engine.bench(managed) as Array)[0]
+	var bench_id := bench_player.id
+	view._on_sub_out_pressed(out_player)
+	await process_frame
+	view._on_sub_in_pressed(bench_player)
+	await process_frame
+	_check((engine.lineup(managed)[5] as PlayerData).id == bench_id and engine.subs_used(managed) == 1, "choosing a starter and a bench player makes the substitution")
+	_check(not view._subs_overlay.visible, "the substitutions panel closes after the change")
+	view._on_pause_pressed()
+	await create_timer(0.3).timeout
+	_check(view._minute > minute_before and not view._paused, "the match resumes after the substitution")
+	view._on_skip_pressed()
+	await process_frame
+	var result: MatchResult = view._result
+	_check(view._finished and result.timeline.size() > 0 and str((result.timeline[result.timeline.size() - 1] as Dictionary)["type"]) == "fulltime" and result.events.size() == result.home_goals + result.away_goals, "skipping finishes the match with the substituted lineup")
 	root.remove_child(view)
 	view.free()
 

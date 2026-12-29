@@ -29,6 +29,10 @@ const FOUL_ON_PASS := 0.024
 const FOUL_ZONE := [0.45, 1.0, 1.35]
 const YELLOW_CHANCE := 0.17
 const RED_CHANCE := 0.004
+const INJURY_PER_MINUTE := 0.0034
+const AUTO_SUB_MINUTES := [62.0, 73.0]
+const MAX_SUBS := 5
+const MAX_POSSESSION_STEPS := 24
 
 const W_FIN := 0
 const W_PAS := 1
@@ -49,9 +53,16 @@ const SCENARIO_XG := {
 }
 
 var _clubs: Array = []
+var _tactics: Array = []
 var _lineups: Array = []
-var _pick_weights: Array = []
+var _benches: Array = []
+var _fits: Array = []
+var _fit_by_id: Array = []
+var _slot_lines: Array = []
+var _counts: Array = []
+var _mods: Array = []
 var _profiles: Array = []
+var _pick_weights: Array = []
 var _stats: Array = []
 var _events: Array = []
 var _chances: Array = []
@@ -61,6 +72,19 @@ var _possession: Array = [0.0, 0.0]
 var _minute: float = 0.0
 var _limit: float = 45.0
 var _rng: RandomNumberGenerator
+var _managed_side := -1
+var _result: MatchResult
+
+var _started := false
+var _halftime_done := false
+var _fulltime_done := false
+var _in_possession := false
+var _steps := 0
+var _poss_side := 0
+var _poss_zone := 1
+var _pending_injury_time := 0.0
+var _subs_used := [0, 0]
+var _auto_sub_windows: Array = [[false, false], [false, false]]
 
 var _side: int = 0
 var _opp: int = 1
@@ -70,92 +94,193 @@ var _last_passer: PlayerData
 var _next_side: int = 0
 var _next_zone: int = 1
 
-func _init(home: ClubData, away: ClubData, rng: RandomNumberGenerator) -> void:
+func _init(home: ClubData, away: ClubData, rng: RandomNumberGenerator, home_tactics: TeamTactics = null, away_tactics: TeamTactics = null, managed_side: int = -1) -> void:
 	_clubs = [home, away]
-	_lineups = [home.starting_eleven(), away.starting_eleven()]
 	_rng = rng
+	_managed_side = managed_side
 	_stats = [_empty_stats(home.id), _empty_stats(away.id)]
-	_pick_weights = [_build_weights(_lineups[0]), _build_weights(_lineups[1])]
-	_profiles = [_team_profile(_lineups[0]), _team_profile(_lineups[1])]
+	_result = MatchResult.new()
+	for side in range(2):
+		var tactics := TeamTactics.new()
+		if side == 0 and home_tactics != null:
+			tactics = home_tactics
+		elif side == 1 and away_tactics != null:
+			tactics = away_tactics
+		_tactics.append(tactics)
+		var selection := TeamLineup.select(_clubs[side], tactics)
+		_lineups.append(selection["lineup"])
+		_benches.append((selection["bench"] as Array).duplicate())
+		_fits.append(selection["fits"])
+		_slot_lines.append((tactics.formation_data()["lines"] as Array).duplicate())
+		_counts.append(tactics.counts())
+		_pick_weights.append([])
+		_profiles.append({})
+		_mods.append({})
+		_fit_by_id.append({})
+		_rebuild_side(side)
+	_result.events = _events
+	_result.chances = _chances
+	_result.timeline = _timeline
+	_result.stats = {"home": _stats[0], "away": _stats[1]}
 
-func play() -> MatchResult:
+func get_result() -> MatchResult:
+	return _result
+
+func lineup(side: int) -> Array:
+	return _lineups[side]
+
+func bench(side: int) -> Array:
+	return _benches[side]
+
+func formation(side: int) -> String:
+	return _tactics[side].formation
+
+func subs_used(side: int) -> int:
+	return int(_subs_used[side])
+
+func subs_left(side: int) -> int:
+	return maxi(0, MAX_SUBS - int(_subs_used[side]))
+
+func begin() -> void:
+	if _started:
+		return
+	_started = true
 	_minute = 0.0
 	_limit = 45.0
+	_possession = [0.0, 0.0]
 	_emit("kickoff", -1, null, 0)
-	var side := 0 if _rng.randf() < 0.52 else 1
-	var zone := 1
-	var halftime := false
-	while _minute < 90.0:
-		if not halftime and _minute >= 45.0:
-			halftime = true
+	_poss_side = 0 if _rng.randf() < 0.52 else 1
+	_poss_zone = 1
+	_sync_result()
+
+func play() -> MatchResult:
+	begin()
+	return run_to(90.0)
+
+func run_to(stop_minute: float = 90.0) -> MatchResult:
+	begin()
+	var target := clampf(stop_minute, 0.0, 90.0)
+	while _minute < target and _minute < 90.0:
+		if not _halftime_done and _minute >= 45.0:
+			_halftime_done = true
 			_limit = 90.0
 			_emit("halftime", -1, null, 45)
-		var next := _play_possession(side, zone)
-		side = next.x
-		zone = next.y
-	if not halftime:
-		_emit("halftime", -1, null, 45)
-	_emit("fulltime", -1, null, 90)
-	return _build_result()
-
-func _play_possession(start_side: int, start_zone: int) -> Vector2i:
-	_side = start_side
-	_opp = 1 - start_side
-	_zone = start_zone
-	_last_passer = null
-	_carrier = _pick_carrier()
-	_next_side = _opp
-	_next_zone = 1
-	var steps := 0
-	while _minute < _limit and steps < 24:
-		steps += 1
+		_auto_subs()
+		if not _in_possession:
+			_side = _poss_side
+			_opp = 1 - _side
+			_zone = _poss_zone
+			_last_passer = null
+			_carrier = _pick_carrier()
+			_next_side = _opp
+			_next_zone = 1
+			_steps = 0
+			_in_possession = true
 		var ended := false
-		if _carrier.position == "GK":
-			ended = _action_pass(0.0)
-		else:
-			var roll := _rng.randf()
-			if _zone == 0:
-				if roll < 0.93:
-					ended = _action_pass(0.0)
-				elif roll < 0.97:
-					ended = _action_long_ball()
-				else:
-					ended = _action_dribble()
-			elif _zone == 1:
-				if roll < 0.76:
-					ended = _action_pass(0.4)
-				elif roll < 0.81:
-					ended = _action_dribble()
-				elif roll < 0.85:
-					ended = _action_through_ball()
-				elif roll < 0.992:
-					ended = _action_pass(0.0)
-				else:
-					ended = _action_long_shot()
-			else:
-				var shot_line := clampf(SHOT_BASE + (_team_eff(_side, "finish") - 62.0) * 0.0012, 0.018, 0.07)
-				if roll < shot_line:
-					ended = _action_shot()
-				elif roll < shot_line + 0.54:
-					ended = _action_pass(0.6)
-				elif roll < shot_line + 0.59:
-					ended = _action_dribble()
-				elif roll < shot_line + 0.59 + CROSS_SHARE:
-					ended = _action_cross()
-				else:
-					ended = _action_pass(0.6)
+		while _minute < _limit and _minute < target and _steps < MAX_POSSESSION_STEPS:
+			_steps += 1
+			ended = _take_action()
+			if ended:
+				break
 		if ended:
-			return Vector2i(_next_side, _next_zone)
-	_next_side = _opp
-	_next_zone = 2 - _zone
-	return Vector2i(_next_side, _next_zone)
+			_in_possession = false
+			_poss_side = _next_side
+			_poss_zone = _next_zone
+		elif _minute >= _limit or _steps >= MAX_POSSESSION_STEPS:
+			_in_possession = false
+			_poss_side = _opp
+			_poss_zone = 2 - _zone
+	_sync_result()
+	if target >= 90.0 and _minute >= 90.0 and not _fulltime_done:
+		if not _halftime_done:
+			_halftime_done = true
+			_emit("halftime", -1, null, 45)
+		_fulltime_done = true
+		_emit("fulltime", -1, null, 90)
+		_finalize_result()
+	return _result
+
+func substitute(side: int, out_id: int, in_id: int) -> bool:
+	if not _started or _fulltime_done or side < 0 or side > 1:
+		return false
+	if int(_subs_used[side]) >= MAX_SUBS:
+		return false
+	var index := -1
+	for slot in range(11):
+		var player: PlayerData = _lineups[side][slot]
+		if player.id == out_id:
+			index = slot
+			break
+	if index < 0:
+		return false
+	var incoming: PlayerData = null
+	for bench_player in _benches[side]:
+		var candidate: PlayerData = bench_player
+		if candidate.id == in_id:
+			incoming = candidate
+			break
+	if incoming == null or incoming.id == out_id:
+		return false
+	_apply_sub(side, index, incoming)
+	_sync_result()
+	return true
+
+func _take_action() -> bool:
+	var ended := false
+	if _carrier.position == "GK":
+		ended = _action_pass(0.0)
+	else:
+		var roll := _rng.randf()
+		var mods: Dictionary = _mods[_side]
+		if _zone == 0:
+			var long_window := float(mods["long_window"])
+			var pass_limit := 0.97 - long_window
+			if roll < pass_limit:
+				ended = _action_pass(0.0)
+			elif roll < pass_limit + long_window:
+				ended = _action_long_ball()
+			else:
+				ended = _action_dribble()
+		elif _zone == 1:
+			if roll < 0.76:
+				ended = _action_pass(0.4)
+			elif roll < 0.81:
+				ended = _action_dribble()
+			elif roll < 0.85:
+				ended = _action_through_ball()
+			elif roll < 0.992:
+				ended = _action_pass(0.0)
+			else:
+				ended = _action_long_shot()
+		else:
+			var shot_line := clampf(SHOT_BASE + (_team_eff(_side, "finish") - 62.0) * 0.0012, 0.018, 0.07) * float(mods["shot_rate"])
+			var cross_window := CROSS_SHARE * float(mods["cross_share"])
+			if roll < shot_line:
+				ended = _action_shot()
+			elif roll < shot_line + 0.54:
+				ended = _action_pass(0.6)
+			elif roll < shot_line + 0.59:
+				ended = _action_dribble()
+			elif roll < shot_line + 0.59 + cross_window:
+				ended = _action_cross()
+			else:
+				ended = _action_pass(0.6)
+	_process_injuries()
+	return ended
+
+func _ranges(side: int) -> Dictionary:
+	var counts: Dictionary = _counts[side]
+	var df_end := int(counts["df"])
+	var mf_end := df_end + int(counts["mf"])
+	return {"df_end": df_end, "mf_start": df_end + 1, "mf_end": mf_end, "fw_start": mf_end + 1}
 
 func _action_pass(progress: float) -> bool:
 	var lineup: Array = _lineups[_side]
-	if _zone == 2 and _carrier.position != "GK" and _rng.randf() < KEY_PASS_SHARE:
+	var mods: Dictionary = _mods[_side]
+	if _zone == 2 and _carrier.position != "GK" and _rng.randf() < KEY_PASS_SHARE * float(mods["key_share"]):
 		return _action_key_pass()
 	var passer := _carrier
-	if _rng.randf() < float(FOUL_ZONE[_zone]) * FOUL_ON_PASS:
+	if _rng.randf() < float(FOUL_ZONE[_zone]) * FOUL_ON_PASS * float((_mods[_opp] as Dictionary)["foul_mod"]):
 		return _pass_foul(passer)
 	var receiver := _pick_receiver()
 	var tries := 0
@@ -163,10 +288,13 @@ func _action_pass(progress: float) -> bool:
 		receiver = _pick_receiver()
 		tries += 1
 	if receiver == passer:
-		receiver = lineup[9] if passer != lineup[9] else lineup[10]
+		var bounds := _ranges(_side)
+		receiver = lineup[int(bounds["mf_end"])]
+		if receiver == passer:
+			receiver = lineup[int(bounds["mf_start"])]
 	_advance(0.065, 0.11)
 	var passing := _eff_player(passer, W_PAS, _side)
-	var p := PASS_BASE + (passing - 63.0) * 0.0022 - float(PASS_ZONE_PRESSURE[_zone]) - (_team_eff(_opp, "press") - 63.0) * 0.0014
+	var p := PASS_BASE + (passing - 63.0) * 0.0022 - float(PASS_ZONE_PRESSURE[_zone]) - (_team_eff(_opp, "press") - 63.0) * 0.0014 + float(mods["pass_mod"])
 	p = clampf(p, 0.50, 0.96)
 	_stats[_side]["passes"] += 1
 	if _rng.randf() < p:
@@ -174,7 +302,7 @@ func _action_pass(progress: float) -> bool:
 		_last_passer = passer
 		_carrier = receiver
 		if _zone < 2:
-			var advance_chance := float(PASS_ADVANCE[_zone]) + progress * 0.10 + (passing - 63.0) * 0.004
+			var advance_chance := float(PASS_ADVANCE[_zone]) + progress * 0.10 + (passing - 63.0) * 0.004 + float(mods["advance"])
 			if _rng.randf() < advance_chance:
 				_zone += 1
 		return false
@@ -195,7 +323,8 @@ func _pass_foul(passer: PlayerData) -> bool:
 
 func _action_key_pass() -> bool:
 	var passer := _carrier
-	var receiver := _pick_range(_side, 9, 10, W_FIN)
+	var bounds := _ranges(_side)
+	var receiver := _pick_range(_side, int(bounds["fw_start"]), 10, W_FIN)
 	_advance(0.065, 0.10)
 	var passing := _eff_player(passer, W_PAS, _side)
 	var p := KEY_PASS_BASE + (passing - 63.0) * 0.0030 - (_team_eff(_opp, "defend") - 63.0) * 0.0040 - (_team_eff(_opp, "mark") - 63.0) * 0.0025
@@ -214,14 +343,15 @@ func _action_key_pass() -> bool:
 
 func _action_through_ball() -> bool:
 	var passer := _carrier
-	var receiver := _pick_range(_side, 9, 10, W_PAC)
+	var bounds := _ranges(_side)
+	var receiver := _pick_range(_side, int(bounds["fw_start"]), 10, W_PAC)
 	_advance(0.065, 0.10)
 	var passing := _eff_player(passer, W_PAS, _side)
 	var p := THROUGH_BASE + (passing - 63.0) * 0.0030 - (_team_eff(_opp, "defend") - 63.0) * 0.0035
 	p = clampf(p, 0.25, 0.80)
 	_stats[_side]["passes"] += 1
 	if _rng.randf() < p:
-		if _rng.randf() < OFF_SIDE_THROUGH:
+		if _rng.randf() < OFF_SIDE_THROUGH + float((_mods[_side] as Dictionary)["offside_mod"]):
 			_offside(receiver)
 			return true
 		_stats[_side]["passes_completed"] += 1
@@ -237,14 +367,15 @@ func _action_through_ball() -> bool:
 
 func _action_long_ball() -> bool:
 	var passer := _carrier
-	var receiver := _pick_range(_side, 9, 10, W_FIN)
+	var bounds := _ranges(_side)
+	var receiver := _pick_range(_side, int(bounds["fw_start"]), 10, W_FIN)
 	_advance(0.08, 0.12)
 	var passing := _eff_player(passer, W_PAS, _side)
 	var p := LONG_BALL_BASE + (passing - 63.0) * 0.0020 - (_team_eff(_opp, "defend") - 63.0) * 0.0035
 	p = clampf(p, 0.24, 0.75)
 	_stats[_side]["passes"] += 1
 	if _rng.randf() < p:
-		if _rng.randf() < OFF_SIDE_LONG:
+		if _rng.randf() < OFF_SIDE_LONG + float((_mods[_side] as Dictionary)["offside_mod"]):
 			_offside(receiver)
 			return true
 		_stats[_side]["passes_completed"] += 1
@@ -259,16 +390,17 @@ func _action_long_ball() -> bool:
 	return true
 
 func _action_dribble() -> bool:
-	var lineup: Array = _lineups[_side]
+	var bounds := _ranges(_side)
+	var opp_bounds := _ranges(_opp)
 	var dribbler := _carrier
 	var start := 1
-	var end := 4
+	var end := int(opp_bounds["df_end"])
 	if _zone == 0:
-		start = 9
+		start = int(opp_bounds["fw_start"])
 		end = 10
 	elif _zone == 1:
-		start = 5
-		end = 8
+		start = int(opp_bounds["mf_start"])
+		end = int(opp_bounds["mf_end"])
 	var defender := _pick_range(_opp, start, end, W_TAC)
 	_advance(0.09, 0.14)
 	var attack_duel := _eff_player(dribbler, W_DRI, _side) * 0.62 + _eff_player(dribbler, W_PAC, _side) * 0.38
@@ -278,6 +410,7 @@ func _action_dribble() -> bool:
 	var foul_p := clampf(0.10 + (63.0 - defend_eff) * 0.0018, 0.04, 0.20)
 	if _zone == 2:
 		foul_p += 0.025
+	foul_p *= float((_mods[_opp] as Dictionary)["foul_mod"])
 	if _booked.has(defender.id):
 		foul_p *= 0.35
 	_stats[_side]["dribbles"] += 1
@@ -302,13 +435,13 @@ func _action_dribble() -> bool:
 		_handle_card(_opp, defender)
 		if _zone == 2:
 			if _rng.randf() < 0.30:
-				var taker := _best_kicker(lineup)
+				var taker := _best_kicker(_lineups[_side] as Array)
 				_take_shot(taker, null, "free_kick", 0.0)
 				return true
-			_carrier = _pick_range(_side, 5, 8, W_PAS)
+			_carrier = _pick_range(_side, int(bounds["mf_start"]), int(bounds["mf_end"]), W_PAS)
 			_last_passer = null
 			return false
-		_carrier = _pick_range(_side, 5, 8, W_PAS)
+		_carrier = _pick_range(_side, int(bounds["mf_start"]), int(bounds["mf_end"]), W_PAS)
 		_last_passer = null
 		_zone = mini(_zone + 1, 2)
 		return false
@@ -318,7 +451,8 @@ func _action_dribble() -> bool:
 	return true
 
 func _action_long_shot() -> bool:
-	var shooter := _pick_range(_side, 5, 10, W_FIN)
+	var bounds := _ranges(_side)
+	var shooter := _pick_range(_side, int(bounds["mf_start"]), 10, W_FIN)
 	_take_shot(shooter, _last_passer, "long", 0.0)
 	return true
 
@@ -329,7 +463,8 @@ func _action_shot() -> bool:
 
 func _action_cross() -> bool:
 	var crosser := _carrier
-	var receiver := _pick_range(_side, 9, 10, W_FIN)
+	var bounds := _ranges(_side)
+	var receiver := _pick_range(_side, int(bounds["fw_start"]), 10, W_FIN)
 	_advance(0.075, 0.115)
 	var quality := _eff_player(crosser, W_PAS, _side)
 	var aerial := (_team_eff(_side, "finish") - _team_eff(_opp, "defend")) * 0.004
@@ -346,7 +481,8 @@ func _action_cross() -> bool:
 		_resolve_corner(_side)
 		return true
 	_stats[_opp]["clearances"] += 1
-	var clearer := _pick_range(_opp, 1, 4, W_MAR)
+	var opp_bounds := _ranges(_opp)
+	var clearer := _pick_range(_opp, 1, int(opp_bounds["df_end"]), W_MAR)
 	_emit("clearance", _opp, clearer, _stamp())
 	_next_side = _opp
 	_next_zone = 1
@@ -354,7 +490,8 @@ func _action_cross() -> bool:
 
 func _resolve_corner(side: int) -> void:
 	_stats[side]["corners"] += 1
-	var taker := _pick_range(side, 5, 8, W_PAS)
+	var bounds := _ranges(side)
+	var taker := _pick_range(side, int(bounds["mf_start"]), int(bounds["mf_end"]), W_PAS)
 	_emit("corner", side, taker, _stamp())
 	_advance(0.18, 0.24)
 	_side = side
@@ -368,7 +505,8 @@ func _resolve_corner(side: int) -> void:
 		_take_shot(header, taker, "corner_header", 0.0)
 		return
 	_stats[_opp]["clearances"] += 1
-	var clearer := _pick_range(_opp, 1, 4, W_MAR)
+	var opp_bounds := _ranges(_opp)
+	var clearer := _pick_range(_opp, 1, int(opp_bounds["df_end"]), W_MAR)
 	_emit("clearance", _opp, clearer, _stamp())
 	_next_side = _opp
 	_next_zone = 1
@@ -377,7 +515,8 @@ func _take_shot(shooter: PlayerData, assister: PlayerData, scenario: String, bon
 	var side := _side
 	var opp := _opp
 	var keeper: PlayerData = _lineups[opp][0]
-	var defender := _pick_range(opp, 1, 4, W_MAR)
+	var opp_bounds := _ranges(opp)
+	var defender := _pick_range(opp, 1, int(opp_bounds["df_end"]), W_MAR)
 	_advance(0.10, 0.15)
 	if assister == shooter:
 		assister = null
@@ -388,7 +527,8 @@ func _take_shot(shooter: PlayerData, assister: PlayerData, scenario: String, bon
 	var mark_delta := _eff_player(defender, W_MAR, opp) - 63.0
 	var gk_delta := _eff_player(keeper, W_GK, opp) - 63.0
 	var base_xg := float(SCENARIO_XG.get(scenario, 0.08)) + bonus
-	var raw_xg := base_xg + (fin - 63.0) * 0.0024 + pass_delta * 0.0012 - mark_delta * 0.0011 - gk_delta * 0.0018
+	var shape := float((_mods[side] as Dictionary)["xg_mod"]) + float((_mods[opp] as Dictionary)["concede_mod"])
+	var raw_xg := base_xg + (fin - 63.0) * 0.0024 + pass_delta * 0.0012 - mark_delta * 0.0011 - gk_delta * 0.0018 + shape
 	var xg := snappedf(clampf(raw_xg, 0.01, MAX_CHANCE_XG), 0.01)
 	var on_target := clampf(maxf(xg + 0.06, 0.28 + 0.40 * xg) + (fin - 63.0) * 0.0022, 0.14, 0.93)
 	var roll := _rng.randf()
@@ -494,11 +634,105 @@ func _offside(receiver: PlayerData) -> void:
 	_next_zone = 0
 
 func _advance(min_time: float, max_time: float) -> void:
-	var step := _rng.randf_range(min_time, max_time)
+	var step := _rng.randf_range(min_time, max_time) * float((_mods[_side] as Dictionary)["time_mod"])
 	var remaining := maxf(_limit - _minute, 0.0)
 	var used := minf(step, remaining)
 	_minute += used
 	_possession[_side] += used
+	_pending_injury_time += used
+
+func _process_injuries() -> void:
+	var span := _pending_injury_time
+	_pending_injury_time = 0.0
+	if span <= 0.0:
+		return
+	var side := _side
+	if (_benches[side] as Array).is_empty():
+		return
+	if _rng.randf() >= span * INJURY_PER_MINUTE:
+		return
+	var index := _rng.randi_range(1, 10)
+	var player: PlayerData = _lineups[side][index]
+	var roll := _rng.randf()
+	var out := 1
+	if roll >= 0.93:
+		out = 4
+	elif roll >= 0.80:
+		out = 3
+	elif roll >= 0.50:
+		out = 2
+	_emit("injury", side, player, _stamp(), {"out_matches": out})
+	_force_sub(side, index)
+
+func _force_sub(side: int, index: int) -> void:
+	if int(_subs_used[side]) >= MAX_SUBS:
+		return
+	var bench_players: Array = _benches[side]
+	if bench_players.is_empty():
+		return
+	var slot_line := str(_slot_lines[side][index])
+	var best_index := -1
+	var best_score := -1.0
+	for bench_index in range(bench_players.size()):
+		var candidate: PlayerData = bench_players[bench_index]
+		var factor := TeamLineup.fit(slot_line, candidate.position)
+		var score := TeamLineup.slot_score(slot_line, candidate) * factor
+		if score > best_score:
+			best_score = score
+			best_index = bench_index
+	if best_index < 0:
+		return
+	_apply_sub(side, index, bench_players[best_index])
+
+func _auto_subs() -> void:
+	for side in range(2):
+		if side == _managed_side:
+			continue
+		for window in range(AUTO_SUB_MINUTES.size()):
+			if bool(_auto_sub_windows[side][window]) or _minute < float(AUTO_SUB_MINUTES[window]):
+				continue
+			_auto_sub_windows[side][window] = true
+			_auto_sub_for_side(side)
+
+func _auto_sub_for_side(side: int) -> void:
+	if int(_subs_used[side]) >= MAX_SUBS:
+		return
+	var bench_players: Array = _benches[side]
+	if bench_players.is_empty():
+		return
+	var best_gain := 0.0
+	var best_out := -1
+	var best_in := -1
+	for index in range(1, 11):
+		var starter: PlayerData = _lineups[side][index]
+		var slot_line := str(_slot_lines[side][index])
+		var starter_score := TeamLineup.slot_score(slot_line, starter) * float(_fits[side][index])
+		var decay := 1.0 - _minute * (1.0 - float(starter.stamina) / 100.0) * FATIGUE_PER_MINUTE * float((_mods[side] as Dictionary)["fatigue_mod"])
+		for bench_index in range(bench_players.size()):
+			var candidate: PlayerData = bench_players[bench_index]
+			if TeamLineup.fit(slot_line, candidate.position) < 1.0:
+				continue
+			var gain := TeamLineup.slot_score(slot_line, candidate) - starter_score * decay
+			if gain > best_gain:
+				best_gain = gain
+				best_out = index
+				best_in = bench_index
+	if best_out >= 0 and best_in >= 0:
+		_apply_sub(side, best_out, bench_players[best_in])
+
+func _apply_sub(side: int, index: int, incoming: PlayerData) -> void:
+	var outgoing: PlayerData = _lineups[side][index]
+	var bench_players: Array = _benches[side]
+	bench_players.erase(incoming)
+	_lineups[side][index] = incoming
+	_fits[side][index] = TeamLineup.fit(str(_slot_lines[side][index]), incoming.position)
+	if _carrier != null and _carrier.id == outgoing.id:
+		_carrier = incoming
+	if _last_passer != null and _last_passer.id == outgoing.id:
+		_last_passer = incoming
+	_subs_used[side] = int(_subs_used[side]) + 1
+	_rebuild_side(side)
+	_emit("sub", side, incoming, _stamp(), {"out": outgoing.name, "out_id": outgoing.id})
 
 func _stamp() -> int:
 	return clampi(int(ceil(_minute)), 1, 90)
@@ -516,19 +750,34 @@ func _emit(type: String, side: int, player: PlayerData, minute: int, extra: Dict
 			entry[key] = extra[key]
 	_timeline.append(entry)
 
-func _build_weights(lineup: Array) -> Array:
+func _rebuild_side(side: int) -> void:
+	_mods[side] = _build_mods(side)
+	_pick_weights[side] = _build_weights(_lineups[side], side)
+	_profiles[side] = _team_profile(_lineups[side], side)
+	var lookup := {}
+	for index in range(11):
+		var player: PlayerData = _lineups[side][index]
+		lookup[player.id] = float(_fits[side][index])
+	_fit_by_id[side] = lookup
+
+func _build_weights(lineup: Array, side: int) -> Array:
 	var tables: Array = []
+	var fits: Array = _fits[side]
 	for kind in range(8):
 		var cumulative := PackedFloat32Array()
 		cumulative.resize(12)
 		cumulative[0] = 0.0
 		for index in range(11):
-			cumulative[index + 1] = cumulative[index] + _weight(lineup[index], kind)
+			cumulative[index + 1] = cumulative[index] + _weight(lineup[index], kind) * float(fits[index])
 		tables.append(cumulative)
 	return tables
 
-func _team_profile(lineup: Array) -> Dictionary:
+func _team_profile(lineup: Array, side: int) -> Dictionary:
 	var profile := {}
+	var counts: Dictionary = _counts[side]
+	var df_end := int(counts["df"])
+	var mf_end := df_end + int(counts["mf"])
+	var fits: Array = _fits[side]
 	var finish := 0.0
 	var pass_sum := 0.0
 	var press := 0.0
@@ -536,42 +785,77 @@ func _team_profile(lineup: Array) -> Dictionary:
 	var tackle := 0.0
 	var mark := 0.0
 	var stamina := 0.0
-	for index in range(1, 5):
+	for index in range(1, df_end + 1):
 		var player: PlayerData = lineup[index]
-		pass_sum += player.passing
-		defend += player.defensive_value()
-		tackle += player.tackling
-		mark += player.marking
-		press += (player.marking + player.tackling) * 0.5
-	for index in range(5, 9):
+		var factor := float(fits[index])
+		pass_sum += player.passing * factor
+		defend += player.defensive_value() * factor
+		tackle += player.tackling * factor
+		mark += player.marking * factor
+		press += (player.marking + player.tackling) * 0.5 * factor
+	for index in range(df_end + 1, mf_end + 1):
 		var player: PlayerData = lineup[index]
-		pass_sum += player.passing
-		press += (player.marking + player.tackling) * 0.5
-		tackle += player.tackling
-		mark += player.marking
-	for index in range(9, 11):
+		var factor := float(fits[index])
+		pass_sum += player.passing * factor
+		press += (player.marking + player.tackling) * 0.5 * factor
+		tackle += player.tackling * factor
+		mark += player.marking * factor
+	for index in range(mf_end + 1, 11):
 		var player: PlayerData = lineup[index]
-		finish += player.finishing
-		press += (player.marking + player.tackling) * 0.5
-	for player in lineup:
-		var entry: PlayerData = player
-		stamina += entry.stamina
-	profile["finish"] = finish / 2.0
-	profile["pass"] = pass_sum / 8.0
+		var factor := float(fits[index])
+		finish += player.finishing * factor
+		press += (player.marking + player.tackling) * 0.5 * factor
+	for index in range(11):
+		var player: PlayerData = lineup[index]
+		stamina += player.stamina * float(fits[index])
+	profile["finish"] = finish / float(10 - mf_end)
+	profile["pass"] = pass_sum / float(mf_end)
 	profile["press"] = press / 10.0
-	profile["defend"] = defend / 4.0
-	profile["tackle"] = tackle / 8.0
-	profile["mark"] = mark / 8.0
-	profile["gk"] = lineup[0].goalkeeping
+	profile["defend"] = defend / float(df_end)
+	profile["tackle"] = tackle / float(mf_end)
+	profile["mark"] = mark / float(mf_end)
+	profile["gk"] = float(lineup[0].goalkeeping) * float(fits[0])
 	profile["stamina"] = stamina / 11.0
 	return profile
 
+func _build_mods(side: int) -> Dictionary:
+	var tactics: TeamTactics = _tactics[side]
+	var m := float(tactics.mentality - 1)
+	var tempo := float(tactics.tempo - 1)
+	var width := float(tactics.width - 1)
+	var press := float(tactics.pressing - 1)
+	var line := float(tactics.line - 1)
+	var build := float(tactics.build_up - 1)
+	var counts: Dictionary = _counts[side]
+	var df_extra := float(int(counts["df"]) - 4)
+	var mf_extra := float(int(counts["mf"]) - 4)
+	var fw_extra := float(int(counts["fw"]) - 2)
+	return {
+		"advance": 0.028 * m + 0.014 * tempo + 0.012 * mf_extra + 0.016 * line - 0.016 * build,
+		"key_share": maxf(0.3, 1.0 + 0.45 * m + 0.15 * tempo + 0.22 * fw_extra),
+		"shot_rate": maxf(0.4, 1.0 + 0.22 * m + 0.20 * tempo + 0.30 * fw_extra),
+		"cross_share": maxf(0.2, 1.0 + 0.55 * width),
+		"long_window": maxf(0.0, 0.04 * (1.0 + 2.0 * build)),
+		"pass_mod": -0.016 * tempo - 0.012 * build,
+		"xg_mod": 0.008 * m - 0.005 * press,
+		"concede_mod": 0.008 * m - 0.005 * press + 0.012 * line - 0.016 * df_extra - 0.003 * mf_extra,
+		"press": 6.0 * press + 1.0 * mf_extra,
+		"foul_mod": maxf(0.5, 1.0 + 0.22 * press),
+		"fatigue_mod": maxf(0.6, 1.0 + 0.14 * press),
+		"time_mod": maxf(0.6, 1.0 - 0.12 * tempo),
+		"offside_mod": 0.06 * build,
+	}
+
 func _team_eff(side: int, key: String) -> float:
 	var profile: Dictionary = _profiles[side]
+	var mods: Dictionary = _mods[side]
 	var stamina_avg := float(profile["stamina"])
-	var decay := 1.0 - _minute * (1.0 - stamina_avg / 100.0) * FATIGUE_PER_MINUTE
+	var decay := 1.0 - _minute * (1.0 - stamina_avg / 100.0) * FATIGUE_PER_MINUTE * float(mods["fatigue_mod"])
 	var bonus := HOME_BONUS if side == 0 else 0.0
-	return float(profile[key]) * decay + bonus
+	var value := float(profile[key])
+	if key == "press":
+		value += float(mods["press"])
+	return value * decay + bonus
 
 func _weight(player: PlayerData, kind: int) -> float:
 	match kind:
@@ -594,9 +878,10 @@ func _weight(player: PlayerData, kind: int) -> float:
 	return 50.0
 
 func _eff_player(player: PlayerData, kind: int, side: int) -> float:
-	var decay := 1.0 - _minute * (1.0 - float(player.stamina) / 100.0) * FATIGUE_PER_MINUTE
+	var factor := float((_fit_by_id[side] as Dictionary).get(int(player.id), 1.0))
+	var decay := 1.0 - _minute * (1.0 - float(player.stamina) / 100.0) * FATIGUE_PER_MINUTE * float((_mods[side] as Dictionary)["fatigue_mod"])
 	var bonus := HOME_BONUS if side == 0 else 0.0
-	return _weight(player, kind) * decay + bonus
+	return _weight(player, kind) * factor * decay + bonus
 
 func _pick_range(side: int, start: int, end: int, kind: int) -> PlayerData:
 	var cumulative: PackedFloat32Array = _pick_weights[side][kind]
@@ -608,64 +893,79 @@ func _pick_range(side: int, start: int, end: int, kind: int) -> PlayerData:
 	return _lineups[side][end]
 
 func _pick_carrier() -> PlayerData:
+	var bounds := _ranges(_side)
 	var roll := _rng.randf()
+	var df_end := int(bounds["df_end"])
+	var mf_start := int(bounds["mf_start"])
+	var mf_end := int(bounds["mf_end"])
+	var fw_start := int(bounds["fw_start"])
 	if _zone == 0:
 		if roll < 0.10:
 			return _lineups[_side][0]
 		if roll < 0.50:
-			return _pick_range(_side, 1, 4, W_PAS)
+			return _pick_range(_side, 1, df_end, W_PAS)
 		if roll < 0.93:
-			return _pick_range(_side, 5, 8, W_PAS)
-		return _pick_range(_side, 9, 10, W_FIN)
+			return _pick_range(_side, mf_start, mf_end, W_PAS)
+		return _pick_range(_side, fw_start, 10, W_FIN)
 	if _zone == 1:
 		if roll < 0.15:
-			return _pick_range(_side, 1, 4, W_PAS)
+			return _pick_range(_side, 1, df_end, W_PAS)
 		if roll < 0.74:
-			return _pick_range(_side, 5, 8, W_PAS)
-		return _pick_range(_side, 9, 10, W_FIN)
+			return _pick_range(_side, mf_start, mf_end, W_PAS)
+		return _pick_range(_side, fw_start, 10, W_FIN)
 	if roll < 0.08:
-		return _pick_range(_side, 1, 4, W_PAS)
+		return _pick_range(_side, 1, df_end, W_PAS)
 	if roll < 0.52:
-		return _pick_range(_side, 5, 8, W_PAS)
-	return _pick_range(_side, 9, 10, W_FIN)
+		return _pick_range(_side, mf_start, mf_end, W_PAS)
+	return _pick_range(_side, fw_start, 10, W_FIN)
 
 func _pick_receiver() -> PlayerData:
+	var bounds := _ranges(_side)
 	var roll := _rng.randf()
+	var df_end := int(bounds["df_end"])
+	var mf_start := int(bounds["mf_start"])
+	var mf_end := int(bounds["mf_end"])
+	var fw_start := int(bounds["fw_start"])
 	if _zone == 0:
 		if roll < 0.50:
-			return _pick_range(_side, 1, 4, W_PAS)
+			return _pick_range(_side, 1, df_end, W_PAS)
 		if roll < 0.92:
-			return _pick_range(_side, 5, 8, W_PAS)
-		return _pick_range(_side, 9, 10, W_FIN)
+			return _pick_range(_side, mf_start, mf_end, W_PAS)
+		return _pick_range(_side, fw_start, 10, W_FIN)
 	if _zone == 1:
 		if roll < 0.15:
-			return _pick_range(_side, 1, 4, W_PAS)
+			return _pick_range(_side, 1, df_end, W_PAS)
 		if roll < 0.65:
-			return _pick_range(_side, 5, 8, W_PAS)
-		return _pick_range(_side, 9, 10, W_FIN)
+			return _pick_range(_side, mf_start, mf_end, W_PAS)
+		return _pick_range(_side, fw_start, 10, W_FIN)
 	if roll < 0.08:
-		return _pick_range(_side, 1, 4, W_PAS)
+		return _pick_range(_side, 1, df_end, W_PAS)
 	if roll < 0.42:
-		return _pick_range(_side, 5, 8, W_PAS)
-	return _pick_range(_side, 9, 10, W_FIN)
+		return _pick_range(_side, mf_start, mf_end, W_PAS)
+	return _pick_range(_side, fw_start, 10, W_FIN)
 
 func _pick_shooter() -> PlayerData:
+	var bounds := _ranges(_side)
+	var mf_start := int(bounds["mf_start"])
+	var fw_start := int(bounds["fw_start"])
 	var cumulative: PackedFloat32Array = _pick_weights[_side][W_FIN]
 	var total := 0.0
-	for index in range(5, 11):
-		total += (cumulative[index + 1] - cumulative[index]) * (1.4 if index >= 9 else 1.0)
+	for index in range(mf_start, 11):
+		total += (cumulative[index + 1] - cumulative[index]) * (1.4 if index >= fw_start else 1.0)
 	var roll := _rng.randf() * total
 	var running := 0.0
-	for index in range(5, 11):
-		running += (cumulative[index + 1] - cumulative[index]) * (1.4 if index >= 9 else 1.0)
+	for index in range(mf_start, 11):
+		running += (cumulative[index + 1] - cumulative[index]) * (1.4 if index >= fw_start else 1.0)
 		if roll <= running:
 			return _lineups[_side][index]
 	return _lineups[_side][10]
 
 func _best_kicker(lineup: Array) -> PlayerData:
-	var best: PlayerData = lineup[5]
+	var bounds := _ranges(_side)
+	var start := int(bounds["mf_start"])
+	var best: PlayerData = lineup[start]
 	var best_score := -1.0
-	for index in range(5, 11):
+	for index in range(start, 11):
 		var player: PlayerData = lineup[index]
 		var score := player.finishing * 0.55 + player.passing * 0.45
 		if score > best_score:
@@ -674,14 +974,15 @@ func _best_kicker(lineup: Array) -> PlayerData:
 	return best
 
 func _pick_defender_for_zone(side: int) -> PlayerData:
+	var bounds := _ranges(side)
 	var start := 1
-	var end := 4
+	var end := int(bounds["df_end"])
 	if _zone == 0:
-		start = 9
+		start = int(bounds["fw_start"])
 		end = 10
 	elif _zone == 1:
-		start = 5
-		end = 8
+		start = int(bounds["mf_start"])
+		end = int(bounds["mf_end"])
 	var candidates: Array = []
 	for index in range(start, end + 1):
 		var player: PlayerData = _lineups[side][index]
@@ -719,15 +1020,14 @@ func _empty_stats(club_id: int) -> Dictionary:
 		"offsides": 0,
 	}
 
-func _build_result() -> MatchResult:
-	var result := MatchResult.new()
+func _sync_result() -> void:
 	var home_stats: Dictionary = _stats[0]
 	var away_stats: Dictionary = _stats[1]
-	result.home_goals = int(home_stats["goals"])
-	result.away_goals = int(away_stats["goals"])
-	result.events = _events
-	result.chances = _chances
-	result.timeline = _timeline
+	_result.home_goals = int(home_stats["goals"])
+	_result.away_goals = int(away_stats["goals"])
+	_result.events = _events
+	_result.chances = _chances
+	_result.timeline = _timeline
 	var total_time := float(_possession[0]) + float(_possession[1])
 	var home_share := 0.5
 	if total_time > 0.0:
@@ -735,7 +1035,11 @@ func _build_result() -> MatchResult:
 	var home_possession := clampi(int(round(home_share * 100.0)), 32, 68)
 	home_stats["possession"] = home_possession
 	away_stats["possession"] = 100 - home_possession
+	_result.stats = {"home": home_stats, "away": away_stats}
+
+func _finalize_result() -> void:
+	_sync_result()
+	var home_stats: Dictionary = _stats[0]
+	var away_stats: Dictionary = _stats[1]
 	home_stats["xg"] = snappedf(float(home_stats["xg"]), 0.01)
 	away_stats["xg"] = snappedf(float(away_stats["xg"]), 0.01)
-	result.stats = {"home": home_stats, "away": away_stats}
-	return result

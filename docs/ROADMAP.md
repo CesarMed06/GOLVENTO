@@ -18,7 +18,7 @@ club crests and kits, home screen with standings, squad and results, live match 
 with 22 players, clock, scoreboard, ticker, live stats, pause/speed/skip and a
 full-time summary. Headless suite: 43 checks.
 
-## Block 3 - Manager basics (in progress)
+## Block 3 - Manager basics (done)
 First pass (done): BeSoccer-style standings with W/D/L, GF/GA/DG, last-five form
 badges and zone legend; Spanish positional roles (POR, DFC, LD, LI, MCD, MC, MCO,
 MD, MI, DC, ED, EI); squad sorting and player sheet; results with crests and a
@@ -28,8 +28,6 @@ delete with confirmation); persistent settings (sound, fullscreen); legacy save
 migration; readability pass (larger text and form badges, brighter muted colours,
 desktop window 506x900); squad with MEDIA first, default sort by overall and extra
 sorting by attack and defense.
-Still to do: lineups, formations, tactical instructions, substitutions, match events
-(cards, offsides, injuries, fouls), a more realistic live match.
 Third pass (done): standings legend with ASCENSO DIRECTO and PLAYOFFS in division two;
 sort chips with a pixel arrow for the active direction and no clipped labels; player
 sheet status renamed to ONCE INICIAL (best eleven by overall in 1-4-4-2); live match
@@ -62,6 +60,17 @@ stat sheet in the final overlay and the match detail; two-column attribute grid 
 the player sheet; 2,000-match calibration (2.71 goals, 24.4 shots, 45% home, 23%
 draw, 31% away); ten-season table spread and six attribute-effect duels; suite at
 239 checks.
+Sixth pass (done, Block C): formations (4-4-2, 4-3-3, 4-2-3-1, 3-5-2, 5-3-2, 4-1-4-1)
+with real line ranges in the engine; six instructions in three steps (mentality,
+tempo, width, pressing, defensive line, build-up) with measurable effects; TACTICAS
+tab with formation, instructions and lineup editor (eleven, seven substitutes,
+out-of-position warning, team rating, suspended and injured list); suspensions (red
+card or fifth yellow) and injuries (one to four matches) saved and served matchday by
+matchday; resumable match engine (play, run_to, substitute) with live CAMBIOS panel,
+tired-player and injury substitutions, five changes per team; AI coach picks
+formation, mentality and instructions from the matchup and makes its own changes;
+2,000-match calibration at 2.83 goals, 24.6 shots, 45/22/33 and ten tactic duels;
+unit suite at 311 checks and full E2E at 121 checks.
 Acceptance: tactics change match outcomes; subs work mid-match; manager loop playable
 for a season.
 

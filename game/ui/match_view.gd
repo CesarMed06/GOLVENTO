@@ -18,19 +18,6 @@ const BALL_TEXTURE := preload("res://assets/sprites/ball.png")
 const KIT_PATTERN := "res://assets/sprites/kit_%d.png"
 const HOME_TINT := Color("e3c063")
 const AWAY_TINT := Color("6f9fd1")
-const FORMATION: Array[Vector2] = [
-	Vector2(0.50, 0.06),
-	Vector2(0.16, 0.20),
-	Vector2(0.38, 0.20),
-	Vector2(0.62, 0.20),
-	Vector2(0.84, 0.20),
-	Vector2(0.16, 0.40),
-	Vector2(0.38, 0.40),
-	Vector2(0.62, 0.40),
-	Vector2(0.84, 0.40),
-	Vector2(0.36, 0.66),
-	Vector2(0.64, 0.66),
-]
 const LINE_DEPTH_RANGE := [[0.03, 0.11], [0.16, 0.28], [0.25, 0.64], [0.34, 0.66]]
 const LINE_SHIFT := [0.20, 0.36, 0.40, 0.24]
 const LINE_WIDTH := [0.30, 0.50, 0.45, 0.32]
@@ -43,6 +30,8 @@ var _setup: Dictionary
 var _home_club: ClubData
 var _away_club: ClubData
 var _result: MatchResult
+var _engine: MatchEngine
+var _managed_side: int = 0
 var _matchday: int = 0
 var _division_tag: String = "PRIMERA DIVISION"
 
@@ -74,6 +63,12 @@ var _pause_button: Button
 var _speed_buttons: Array[Button] = []
 var _final_overlay: Control
 var _final_box: VBoxContainer
+var _subs_overlay: Control
+var _subs_list: VBoxContainer
+var _subs_hint: Label
+var _subs_button: Button
+var _subs_step: String = "out"
+var _sub_pick_out: PlayerData
 
 var _minute: float = 0.0
 var _speed_index: int = 1
@@ -106,6 +101,13 @@ func _ready() -> void:
 		"home": {"shots": 0, "on_target": 0, "goals": 0, "xg": 0.0, "corners": 0, "saves": 0},
 		"away": {"shots": 0, "on_target": 0, "goals": 0, "xg": 0.0, "corners": 0, "saves": 0},
 	}
+	if _setup.has("match_seed"):
+		var match_rng := RandomNumberGenerator.new()
+		match_rng.seed = int(_setup["match_seed"])
+		_managed_side = int(_setup.get("managed_side", 0))
+		_engine = MatchSimulator.create_engine(_home_club, _away_club, match_rng, _setup.get("home_tactics") as TeamTactics, _setup.get("away_tactics") as TeamTactics, _managed_side)
+		_result = _engine.get_result()
+		_engine.begin()
 	_next_timeline = 0
 	_visual_rng.seed = 7919 + _matchday * 31 + _home_club.id * 7 + _away_club.id
 	_build()
@@ -138,6 +140,8 @@ func _process(delta: float) -> void:
 	if minute_now != _shown_minute:
 		_shown_minute = minute_now
 		_clock_label.text = "%d'" % minute_now
+		if _engine != null:
+			_engine.run_to(float(minute_now))
 	_process_chances()
 	_process_timeline()
 	if _freeze_timer > 0.0:
@@ -186,6 +190,7 @@ func _build() -> void:
 	_build_stats_panel()
 	_build_controls()
 	_build_final_overlay()
+	_build_subs_overlay()
 	_carrier_index = 6 if _players.size() > 6 else 0
 	if not _players.is_empty():
 		var carrier_sprite: Sprite2D = _players[_carrier_index]["sprite"]
@@ -213,39 +218,41 @@ func _build_players() -> void:
 
 func _add_team(club: ClubData, kit: int, side: String) -> void:
 	var texture := load(KIT_PATTERN % kit) as Texture2D
-	var eleven: Array[PlayerData] = club.starting_eleven()
-	for index in range(mini(eleven.size(), FORMATION.size())):
+	var side_index := 0 if side == "home" else 1
+	var eleven: Array = []
+	var data: Dictionary = TeamTactics.FORMATIONS["4-4-2"]
+	if _engine != null:
+		eleven = _engine.lineup(side_index)
+		data = TeamTactics.FORMATIONS[_engine.formation(side_index)]
+	else:
+		eleven = club.starting_eleven()
+	var lanes: Array = data["lanes"]
+	var depths: Array = data["depths"]
+	var lines: Array = data["lines"]
+	for index in range(mini(eleven.size(), lanes.size())):
 		var player: PlayerData = eleven[index]
-		var slot: Vector2 = FORMATION[index]
+		var lane := float(lanes[index])
+		var depth := float(depths[index])
 		var sprite := Sprite2D.new()
 		sprite.texture = texture
 		sprite.hframes = 4
 		sprite.vframes = 2
 		sprite.frame_coords = Vector2i(0, 0)
 		sprite.scale = Vector2(PITCH_SCALE, PITCH_SCALE)
-		sprite.position = _team_point(slot.x, slot.y, side)
+		sprite.position = _team_point(lane, depth, side)
 		sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		_scene.add_child(sprite)
 		_players.append({
 			"sprite": sprite,
 			"phase": float(_players.size()) * 0.37,
 			"side": side,
-			"line": _line_for_index(index),
-			"lane": slot.x,
-			"depth": slot.y,
+			"line": TeamLineup.line_number(str(lines[index])),
+			"lane": lane,
+			"depth": depth,
 			"busy": false,
 			"player_id": player.id,
 			"player": player,
 		})
-
-func _line_for_index(index: int) -> int:
-	if index == 0:
-		return 0
-	if index <= 4:
-		return 1
-	if index <= 8:
-		return 2
-	return 3
 
 func _build_ball() -> void:
 	_ball = Sprite2D.new()
@@ -386,6 +393,10 @@ func _build_controls() -> void:
 		speed_button.pressed.connect(_on_speed_pressed.bind(index))
 		row.add_child(speed_button)
 		_speed_buttons.append(speed_button)
+	_subs_button = UiKit.make_button("CAMBIOS", "green", 12)
+	_subs_button.custom_minimum_size = Vector2(96.0, 46.0)
+	_subs_button.pressed.connect(_on_subs_pressed)
+	row.add_child(_subs_button)
 	var skip_button := UiKit.make_button("SALTAR", "gold", 12)
 	skip_button.custom_minimum_size = Vector2(0.0, 46.0)
 	skip_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -489,7 +500,7 @@ func _update_players(delta: float) -> void:
 	var presser := {"home": -1, "away": -1}
 	if not _ball_busy and _pending_pass_index < 0 and _carrier_index >= 0:
 		var defending_side := "away" if _carrier_side() == "home" else "home"
-		presser[defending_side] = _nearest_outfield_index(defending_side, _ball.position)
+		presser[defending_side] = _nearest_line_index(defending_side, 1, 3, _ball.position)
 	var targets: Array[Vector2] = []
 	targets.resize(_players.size())
 	for index in range(_players.size()):
@@ -602,28 +613,31 @@ func _clear_busy_players() -> void:
 	for entry in _players:
 		entry["busy"] = false
 
-func _nearest_index_in_range(low: int, high: int, point: Vector2, exclude: int = -1) -> int:
-	if _players.is_empty():
-		return -1
-	var start := clampi(low, 0, _players.size() - 1)
-	var end := clampi(high, start, _players.size() - 1)
+func _nearest_line_index(side: String, min_line: int, max_line: int, point: Vector2, exclude: int = -1) -> int:
 	var best := -1
 	var best_distance := INF
-	for index in range(start, end + 1):
+	for index in range(_players.size()):
 		if index == exclude:
 			continue
-		var sprite: Sprite2D = _players[index]["sprite"]
+		var entry: Dictionary = _players[index]
+		if str(entry["side"]) != side:
+			continue
+		var line := int(entry["line"])
+		if line < min_line or line > max_line:
+			continue
+		var sprite: Sprite2D = entry["sprite"]
 		var distance := sprite.position.distance_to(point)
 		if distance < best_distance:
 			best = index
 			best_distance = distance
 	return best
 
-func _nearest_outfield_index(side: String, point: Vector2) -> int:
-	if _players.size() < 22:
-		return -1
-	var offset := 0 if side == "home" else 11
-	return _nearest_index_in_range(offset + 1, offset + 10, point)
+func _line_first_index(side: String, line: int) -> int:
+	for index in range(_players.size()):
+		var entry: Dictionary = _players[index]
+		if str(entry["side"]) == side and int(entry["line"]) == line:
+			return index
+	return -1
 
 func _update_ball(delta: float) -> void:
 	if _ball_busy or _players.is_empty() or _carrier_index < 0:
@@ -647,7 +661,7 @@ func _pass_ball() -> void:
 	var target_index := -1
 	if _visual_rng.randf() < 0.2:
 		var opponent := "away" if side == "home" else "home"
-		var opponent_index := _nearest_outfield_index(opponent, from_point)
+		var opponent_index := _nearest_line_index(opponent, 1, 3, from_point)
 		if opponent_index >= 0:
 			var opponent_sprite: Sprite2D = _players[opponent_index]["sprite"]
 			if opponent_sprite.position.distance_to(from_point) <= 300.0:
@@ -761,6 +775,13 @@ func _show_timeline_event(event: Dictionary) -> void:
 		"offside":
 			_set_ticker(minute_text, "Fuera de juego  ·  %s (%s)" % [player_name, team_name], UiKit.SOFT)
 			_ticker_hold = TICKER_HOLD
+		"injury":
+			_set_ticker(minute_text, "Lesion  ·  %s (%s)" % [player_name, team_name], Color("f0a35e"))
+			_ticker_hold = CARD_TICKER_HOLD
+		"sub":
+			_apply_visual_sub(str(event.get("side", "")), int(event.get("out_id", -1)), int(event.get("player_id", -1)))
+			_set_ticker(minute_text, "Cambio  ·  %s por %s (%s)" % [str(event.get("out", "")), player_name, team_name], UiKit.SOFT)
+			_ticker_hold = CARD_TICKER_HOLD
 
 func _trigger_chance(chance: Dictionary) -> void:
 	var side := str(chance["side"])
@@ -827,8 +848,6 @@ func _play_chance_animation(side: String, outcome: String, chance: Dictionary) -
 	_clear_busy_players()
 	var attacking_home := side == "home"
 	var defense_side := "away" if attacking_home else "home"
-	var attack_offset := 0 if attacking_home else mini(11, _players.size() - 1)
-	var defense_offset := mini(11, _players.size() - 1) if attacking_home else 0
 	var goal_y := 152.0 if attacking_home else 976.0
 	var shot_x := clampf(360.0 + float(_visual_rng.randi_range(-105, 105)), 215.0, 505.0)
 	var shot_distance := float(_visual_rng.randi_range(330, 400))
@@ -836,19 +855,19 @@ func _play_chance_animation(side: String, outcome: String, chance: Dictionary) -
 	var shot_spot := Vector2(shot_x, shot_y + 30.0)
 	var shooter_index := _find_player_index(side, int(chance.get("player_id", -1)))
 	if shooter_index < 0:
-		shooter_index = _nearest_index_in_range(attack_offset + 5, attack_offset + 10, shot_spot)
+		shooter_index = _nearest_line_index(side, 2, 3, shot_spot)
 	var assister_index := _find_player_index(side, int(chance.get("assister_id", -1)))
 	if assister_index < 0 or assister_index == shooter_index:
-		assister_index = _nearest_index_in_range(attack_offset + 5, attack_offset + 8, shot_spot, shooter_index)
-	if assister_index < 0:
-		assister_index = _nearest_index_in_range(attack_offset + 5, attack_offset + 10, shot_spot, shooter_index)
+		assister_index = _nearest_line_index(side, 2, 3, shot_spot, shooter_index)
 	var keeper_index := _find_player_index(defense_side, int(chance.get("keeper_id", -1)))
 	if keeper_index < 0:
-		keeper_index = defense_offset
+		keeper_index = _line_first_index(defense_side, 0)
 	var chaser_index := _find_player_index(defense_side, int(chance.get("defender_id", -1)))
 	if chaser_index < 0 or chaser_index == keeper_index:
-		chaser_index = _nearest_index_in_range(defense_offset + 1, defense_offset + 4, shot_spot)
-	if shooter_index < 0 or assister_index < 0 or chaser_index < 0:
+		chaser_index = _nearest_line_index(defense_side, 1, 1, shot_spot, keeper_index)
+	if chaser_index < 0 or chaser_index == keeper_index:
+		chaser_index = _nearest_line_index(defense_side, 1, 3, shot_spot, keeper_index)
+	if shooter_index < 0 or assister_index < 0 or chaser_index < 0 or keeper_index < 0:
 		return
 	_ball_busy = true
 	var shooter_entry: Dictionary = _players[shooter_index]
@@ -907,9 +926,11 @@ func _on_freeze_end() -> void:
 	_clear_busy_players()
 	_ball_busy = false
 	_banner.visible = false
-	if _players.size() >= 22:
-		var offset := 0 if _restart_side == "home" else 11
-		_carrier_index = offset + 6
+	var restart_index := _line_first_index(_restart_side, 2)
+	if restart_index < 0:
+		restart_index = _line_first_index(_restart_side, 3)
+	if restart_index >= 0:
+		_carrier_index = restart_index
 		var carrier_sprite: Sprite2D = _players[_carrier_index]["sprite"]
 		_ball.position = carrier_sprite.position + Vector2(18.0, 24.0)
 		_action_timer = 0.9
@@ -950,6 +971,167 @@ func _on_continue_pressed() -> void:
 func _style_speed_buttons() -> void:
 	for index in range(_speed_buttons.size()):
 		UiKit.style_button(_speed_buttons[index], "gold" if index == _speed_index else "green")
+
+func _build_subs_overlay() -> void:
+	_subs_overlay = Control.new()
+	_subs_overlay.position = Vector2.ZERO
+	_subs_overlay.size = SCENE_SIZE
+	_subs_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_subs_overlay.visible = false
+	_scene.add_child(_subs_overlay)
+	var dim := ColorRect.new()
+	dim.color = Color(0.03, 0.07, 0.05, 0.9)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_subs_overlay.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_subs_overlay.add_child(center)
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(560.0, 0.0)
+	panel.add_theme_stylebox_override("panel", UiKit.panel_box(false, 20, 14))
+	center.add_child(panel)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	panel.add_child(box)
+	var title := UiKit.label("CAMBIOS", 12, UiKit.GOLD, true)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(title)
+	_subs_hint = UiKit.label("", 16, UiKit.MUTED)
+	_subs_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_subs_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(_subs_hint)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(0.0, 540.0)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	box.add_child(scroll)
+	_subs_list = VBoxContainer.new()
+	_subs_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_subs_list.add_theme_constant_override("separation", 2)
+	scroll.add_child(_subs_list)
+	var close_button := UiKit.make_button("CERRAR", "gold", 14)
+	close_button.custom_minimum_size = Vector2(0.0, 42.0)
+	close_button.pressed.connect(_close_subs_panel)
+	box.add_child(close_button)
+
+func _on_subs_pressed() -> void:
+	if _engine == null or _finished:
+		return
+	if not _paused:
+		_on_pause_pressed()
+	_subs_step = "out"
+	_sub_pick_out = null
+	_subs_overlay.visible = true
+	_refresh_subs_panel()
+
+func _close_subs_panel() -> void:
+	if _subs_overlay != null:
+		_subs_overlay.visible = false
+
+func _refresh_subs_panel() -> void:
+	if _engine == null or _subs_list == null:
+		return
+	UiKit.clear_children(_subs_list)
+	var left := _engine.subs_left(_managed_side)
+	if left <= 0:
+		_subs_hint.text = "No quedan cambios disponibles."
+		return
+	if _subs_step == "out":
+		_subs_hint.text = "Cambios disponibles: %d. Elige quien sale." % left
+		var on_field: Array = _engine.lineup(_managed_side)
+		var labels: Array = _engine_formation_labels()
+		for slot in range(on_field.size()):
+			var player: PlayerData = on_field[slot]
+			var slot_label := str(labels[slot]) if slot < labels.size() else player.role_code()
+			_subs_list.add_child(_subs_player_row(player, slot_label, _on_sub_out_pressed.bind(player)))
+	else:
+		var outgoing_name := _sub_pick_out.name if _sub_pick_out != null else ""
+		_subs_hint.text = "Sale %s. Elige quien entra (quedan %d cambios)." % [outgoing_name, left]
+		var bench_players: Array = _engine.bench(_managed_side)
+		for bench_player in bench_players:
+			var player: PlayerData = bench_player
+			_subs_list.add_child(_subs_player_row(player, player.role_code(), _on_sub_in_pressed.bind(player)))
+		var back_button := UiKit.make_button("VOLVER", "green", 10)
+		back_button.custom_minimum_size = Vector2(0.0, 34.0)
+		back_button.pressed.connect(_on_sub_back_pressed)
+		_subs_list.add_child(back_button)
+
+func _engine_formation_labels() -> Array:
+	if _engine == null:
+		return []
+	return TeamTactics.FORMATIONS[_engine.formation(_managed_side)]["labels"]
+
+func _subs_player_row(player: PlayerData, slot_label: String, handler: Callable) -> Control:
+	var button := UiKit.make_row_button(34.0)
+	button.pressed.connect(handler)
+	var line := HBoxContainer.new()
+	line.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	line.offset_left = 6.0
+	line.offset_right = -6.0
+	line.add_theme_constant_override("separation", 10)
+	button.add_child(line)
+	var role_label := UiKit.label(slot_label, 12, UiKit.SOFT, true)
+	role_label.custom_minimum_size.x = 56.0
+	role_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	line.add_child(role_label)
+	var name_label := UiKit.label(player.name, 17, UiKit.TEXT)
+	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	name_label.clip_text = true
+	line.add_child(name_label)
+	var rating_label := UiKit.label(str(player.overall), 14, UiKit.GOLD, true)
+	rating_label.custom_minimum_size.x = 40.0
+	rating_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	rating_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	line.add_child(rating_label)
+	UiKit.click_through(line)
+	return button
+
+func _on_sub_out_pressed(player: PlayerData) -> void:
+	_sub_pick_out = player
+	_subs_step = "in"
+	_refresh_subs_panel()
+
+func _on_sub_back_pressed() -> void:
+	_sub_pick_out = null
+	_subs_step = "out"
+	_refresh_subs_panel()
+
+func _on_sub_in_pressed(player: PlayerData) -> void:
+	if _sub_pick_out == null or _engine == null:
+		return
+	if _engine.substitute(_managed_side, _sub_pick_out.id, player.id):
+		var minute_text := "%d'" % maxi(1, int(ceil(_minute)))
+		_set_ticker(minute_text, "Cambio  ·  %s por %s" % [_sub_pick_out.name, player.name], UiKit.SOFT)
+		_ticker_hold = CARD_TICKER_HOLD
+		_sub_pick_out = null
+		_subs_step = "out"
+		_subs_overlay.visible = false
+	else:
+		_subs_hint.text = "No se pudo hacer el cambio."
+
+func _apply_visual_sub(side: String, out_id: int, in_id: int) -> void:
+	var index := _find_player_index(side, out_id)
+	if index < 0:
+		return
+	var entry: Dictionary = _players[index]
+	var replacement: PlayerData = null
+	var club: ClubData = _home_club if side == "home" else _away_club
+	for club_player in club.players:
+		if club_player.id == in_id:
+			replacement = club_player
+			break
+	entry["player_id"] = in_id
+	if replacement != null:
+		entry["player"] = replacement
+	if _carrier_index == index:
+		var next_carrier := _line_first_index(side, 2)
+		if next_carrier < 0:
+			next_carrier = _line_first_index(side, 1)
+		_carrier_index = next_carrier
+		if _carrier_index >= 0:
+			var carrier_sprite: Sprite2D = _players[_carrier_index]["sprite"]
+			_ball.position = carrier_sprite.position + Vector2(18.0, 24.0)
 
 func _set_ticker(minute_text: String, text: String, color: Color) -> void:
 	_ticker_minute.text = minute_text
@@ -1012,7 +1194,12 @@ func _refresh_live_stats() -> void:
 func _finish() -> void:
 	if _finished:
 		return
+	if _engine != null:
+		_engine.run_to(90.0)
+		_result = _engine.get_result()
 	_finished = true
+	if _subs_overlay != null:
+		_subs_overlay.visible = false
 	_paused = false
 	_pause_button.text = "PAUSA"
 	UiKit.style_button(_pause_button, "green")
